@@ -15,6 +15,7 @@ cargo run -p icedcal-app --release -- --demo  # a sample week in memory; nothing
 | --- | --- |
 | `ical` | Lossless iCalendar parser/serializer (folding, escaping, RFC 6868 params), typed `IcalTime` (all-day / floating / UTC / TZID), `IcalDuration`, `RecurRule`, TZID resolution (IANA, vendor-prefixed, Windows names), VTIMEZONE generation |
 | `model` | `Item` (VEVENT / VTODO) with typed getters/setters that edit the component in place, so attendees, alarms and other clients' X- properties survive; `CalendarObject` = one resource (master + overrides + VTIMEZONEs) |
+| `alarm` | `Alarm` (VALARM) with typed trigger (before/after start or end, or a fixed time), action and repeats, edited in place like `Item`; `CalendarObject::alarms_between` lists when alarms go off for every occurrence, overrides included. Events and todos alike; cancelled items and finished todos stay quiet |
 | `expand` | Recurrence expansion: RRULE (via the `rrule` crate), RDATE, EXDATE, overrides; wall-clock expansion for all-day/floating, zone-aware for TZID series (DST-correct) |
 | `edit` | Edit/delete with `EditScope::{ThisOccurrence, ThisAndFollowing, AllOccurrences}`. Pure functions that return what to write back (`EditOutcome`) |
 | `caldav` | Async client: discovery (`.well-known`, principal, home set), calendar list / create / rename / delete, time-range queries, multiget, RFC 6578 sync with ETag fallback, conditional PUT/DELETE |
@@ -73,7 +74,8 @@ its own calendar.
   uploads); the core itself stores nothing.
 - Credentials storage (keychain; the app keeps passwords in `config.toml`), OAuth for
   Google, Digest auth.
-- Alarms (VALARM is preserved but not modelled), attendees and scheduling (iTIP).
+- Attendees and scheduling (iTIP). Alarm acknowledgement (RFC 9074 `ACKNOWLEDGED`,
+  snoozing) is not written.
 - `RANGE=THISANDFUTURE` is not emitted; "this and following" always splits the series,
   which every server understands.
 - Free/busy and server-side expansion are not used; recurrence is expanded locally.
@@ -87,7 +89,7 @@ the keyboard shortcut sheet and all six themes. Event data goes through `icedcal
 occurrences come from its expansion, and every change is one of its scoped edits.
 
 Beyond the design: a Settings window (toolbar gear, or `,`), custom themes, CalDAV
-accounts that sync, and a colour of your choice for any calendar.
+accounts that sync, a colour of your choice for any calendar, and reminders.
 
 | Module | What it does |
 | --- | --- |
@@ -95,6 +97,8 @@ accounts that sync, and a colour of your choice for any calendar.
 | `view` | Toolbar, sidebar, popover, search results, dialogs, toast |
 | `timegrid`, `monthgrid` | The two grids, drawn on canvases with their own hit testing, drag and resize |
 | `editor` | The event editor |
+| `reminders` | Reminders as the editor shows them ("15 minutes before", "the day before at 09:00"), to and from VALARMs; the defaults in `config.toml` |
+| `notify` | Which reminders are due, and showing them as system notifications |
 | `store` | Calendars and events on disk, one `.ics` file per event; what each account still has to upload |
 | `config` | `config.toml`: reading, checking, editing in place; custom theme palettes |
 | `settings_ui` | The Settings window |
@@ -116,6 +120,11 @@ stay, and the window picks up changes to the file within a second.
 theme = "dusk"          # dark, dark-hard, dark-soft, light, light-hard, light-soft, or your own
 week_start = "monday"
 clock = "24h"           # or "12h"
+
+[reminders]
+notifications = true    # show reminders as notifications while IcedCal runs
+timed = "15m"           # added to new events: "none", "0m" (at the start), "10m", "1h", "1d", "1w"
+all_day = "none"        # added to new all-day events: "09:00" on the day, "1d 18:00" the day before
 
 [themes.dusk]
 name = "Dusk"           # shown in the theme lists
@@ -153,13 +162,37 @@ theme; any other colour gets an event fill mixed for the theme in use. An accoun
 calendar starts with the colour the server gives it, and a colour you pick is sent back
 to the server (except for read-only calendars).
 
+### Reminders
+
+Each event has its own reminders, in the editor under Repeat: any number of minutes,
+hours, days or weeks before a timed event, or a day and time for an all-day one
+("the day before at 09:00"). The popover lists them. They are VALARMs, so they sync and
+other apps on your other devices use them too. Reminders other apps wrote that the editor
+cannot show (an email, a fixed time, after the end) are listed and kept as they are.
+Changing a reminder keeps the rest of its VALARM. For a repeating event, the usual
+"which events?" question decides whether one occurrence or the series changes.
+
+New events start with the reminders from `[reminders]` in `config.toml` (Settings,
+General): 15 minutes before by default, none for all-day events.
+
+While IcedCal runs, a due reminder shows as a system notification (through
+`notify-rust`; on a Mac, IcedCal is not an app bundle yet, so they appear as sent by
+Finder). Only calendars shown in the sidebar remind you, and emails are left to
+the server. How far reminders have been checked is kept in `reminders.json`. A reminder
+that came due while IcedCal was closed shows when it opens, if its event has not ended
+(up to a week back). In the demo, reminders show in the window instead.
+
+Todos are not shown in the window yet, so their reminders only go off in other apps;
+the core already reads them.
+
 ### Data
 
 Data lives in the platform data directory (`~/Library/Application Support/IcedCal` on a
 Mac); set `ICEDCAL_DATA_DIR` to use another (`config.toml` then sits there too). The
 app keeps its own state there as JSON, not for editing: `settings.json` (days, zoom,
 sidebar, view), `calendars.json`, `sync.json` (ETags, sync tokens, uploads still to
-do), and `events/<calendar>/<id>.ics`. On first run there are two empty calendars,
+do), `reminders.json` (how far reminders have been checked), and
+`events/<calendar>/<id>.ics`. On first run there are two empty calendars,
 Personal and Work.
 
 Two iced details shaped the drawing code; see the comments in `paint.rs` and `style.rs`:
@@ -179,7 +212,8 @@ ICEDCAL_SNAPSHOT=/tmp/month.png ICEDCAL_SNAPSHOT_STEPS="m" cargo run -p icedcal-
 ```
 
 Steps are keys (`m`, `9`, `?`, `esc`, `del`, `right`, ...), `select` and `open` (an
-event in view), `theme:N`, `settings:general|accounts|calendars|new`, `wait:MS` and
+event in view; `open:Design` takes the first whose title starts with "Design"), `remind`
+(add a reminder in the editor), `theme:N`, `settings:general|accounts|calendars|new`, `wait:MS` and
 `resize:WxH`; `ICEDCAL_SNAPSHOT_WAIT` delays the first step (say, for a first sync).
 
 `scripts/test-radicale.sh` also runs the window's sync (`sync::live`) against Radicale:

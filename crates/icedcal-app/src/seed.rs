@@ -3,6 +3,7 @@
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
+use icedcal_core::{Alarm, IcalDuration, Trigger};
 
 use crate::dates::{add_days, add_months, at_minutes, start_of_day, start_of_week};
 use crate::rules::{Freq, MonthMode, Rule};
@@ -177,11 +178,21 @@ pub fn entries(today: NaiveDate, tz: Tz) -> Vec<Entry> {
         },
     ];
 
+    // Some events remind, as they would in a real calendar.
+    let reminders = |title: &str| -> &'static [&'static str] {
+        match title {
+            "Standup" => &["-PT5M"],
+            "Design review" => &["-PT10M", "-P1D"],
+            "Code review" => &["-PT15M"],
+            "1:1 with Mira" => &["PT0S"],
+            "New Year’s Day" => &["-PT15H"],
+            _ => &[],
+        }
+    };
+
     list.into_iter()
-        .map(|e| Entry {
-            id: uuid::Uuid::new_v4().to_string(),
-            calendar: e.cal.to_string(),
-            obj: new_object(
+        .map(|e| {
+            let mut obj = new_object(
                 e.title,
                 e.start,
                 e.end,
@@ -190,7 +201,14 @@ pub fn entries(today: NaiveDate, tz: Tz) -> Vec<Entry> {
                 e.description,
                 e.rule.as_ref(),
                 tz,
-            ),
+            );
+            let alarms = reminders(e.title)
+                .iter()
+                .filter_map(|t| IcalDuration::parse(t))
+                .map(|d| Alarm::display(Trigger::from_start(d), "Reminder"))
+                .collect();
+            obj.items[0].set_alarms(alarms);
+            Entry { id: uuid::Uuid::new_v4().to_string(), calendar: e.cal.to_string(), obj }
         })
         .collect()
 }

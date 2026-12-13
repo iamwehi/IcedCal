@@ -7,7 +7,9 @@
 //!
 //! Steps are separated by spaces: a single character is that key; `esc`, `enter`, `del`,
 //! `left`, `right` are those keys; `select` selects the first timed event in view;
-//! `open` opens it in the editor; `theme:N` picks the Nth theme; `settings:TAB` opens
+//! `open` opens it in the editor; `select:TEXT` and `open:TEXT` take the first event
+//! whose title starts with TEXT (all-day ones too); `remind` adds a reminder in the
+//! editor; `theme:N` picks the Nth theme; `settings:TAB` opens
 //! Settings at general, accounts or calendars; `resize:WxH` resizes the window.
 //! `wait:N` holds the screenshot back N ms (say, for an upload).
 //! `ICEDCAL_SNAPSHOT_WAIT` (ms, default 1500) delays the steps, e.g. for a first sync.
@@ -57,15 +59,19 @@ pub fn run_steps(app: &mut App) -> Task<Message> {
             "enter" => key(Key::Named(Named::Enter)),
             "left" => key(Key::Named(Named::ArrowLeft)),
             "right" => key(Key::Named(Named::ArrowRight)),
-            "select" | "open" => {
-                let Some(inst) = app
-                    .instances
-                    .iter()
-                    .filter(|i| !i.is_bar() && !i.description.is_empty())
-                    .nth(1)
-                    .or_else(|| app.instances.iter().find(|i| !i.is_bar()))
-                    .cloned()
-                else {
+            "remind" => Message::Editor(crate::editor::EditorMsg::AddReminder),
+            s if s.starts_with("select") || s.starts_with("open") => {
+                let named = s.split_once(':').map(|(_, t)| t.replace('_', " "));
+                let found = match &named {
+                    Some(t) => app.instances.iter().find(|i| i.title.starts_with(t.as_str())),
+                    None => app
+                        .instances
+                        .iter()
+                        .filter(|i| !i.is_bar() && !i.description.is_empty())
+                        .nth(1)
+                        .or_else(|| app.instances.iter().find(|i| !i.is_bar())),
+                };
+                let Some(inst) = found.cloned() else {
                     continue;
                 };
                 let first = Message::Grid(crate::timegrid::GridMsg::Select(
@@ -73,7 +79,7 @@ pub fn run_steps(app: &mut App) -> Task<Message> {
                     None,
                 ));
                 tasks.push(app.update(first));
-                if step == "select" {
+                if step.starts_with("select") {
                     continue;
                 }
                 Message::EditSelected

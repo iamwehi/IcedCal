@@ -14,7 +14,8 @@ use crate::dates::{
     add_days, add_months, at_minutes, first_of_month, fmt_when, minutes_of, start_of_day,
     start_of_week,
 };
-use crate::editor::{self, Editor, EditorMsg, Outcome, RuleState};
+use crate::editor::{self, Editor, EditorMsg, Outcome, ReminderSetup, RuleState};
+use crate::notify::Reminders;
 use crate::rules::Rule;
 use crate::settings::{Settings, View};
 use crate::store::{Change, Entry, Instance, InstanceId, Store, WHOLE, local_of, new_object};
@@ -29,6 +30,8 @@ pub const SEARCH_ID: &str = "search";
 const UNDO_STEPS: usize = 50;
 const TOAST_FOR: Duration = Duration::from_secs(6);
 const SYNC_EVERY: Duration = Duration::from_secs(5 * 60);
+/// How often due reminders are looked for.
+const REMIND_EVERY: Duration = Duration::from_secs(5);
 
 pub struct Toast {
     pub message: String,
@@ -79,6 +82,7 @@ pub struct App {
     palette: &'static Palette,
     pub accounts: Vec<AccountState>,
     pub settings_ui: Option<SettingsUi>,
+    reminders: Reminders,
     /// Accounts to sync at the end of this update.
     pub(crate) pending_now: Vec<String>,
     /// The demo: nothing is saved and accounts stay offline.
@@ -142,6 +146,8 @@ pub enum Message {
     ConfigCheck,
     SyncAll,
     SyncDue(String),
+    Remind,
+    Notified(String, Result<(), String>),
     Synced(Box<crate::sync::Report>),
     EditSelected,
     DeleteSelected,
@@ -209,6 +215,7 @@ impl App {
         let now = Utc::now().with_timezone(&tz).naive_local();
         let n = (settings.days as usize).clamp(1, MAX_DAYS);
         let today = now.date();
+        let reminders = Reminders::open(data_dir.as_deref(), Utc::now());
         let mut app = App {
             store,
             tz,
@@ -222,6 +229,7 @@ impl App {
             config_file,
             accounts: Vec::new(),
             settings_ui: None,
+            reminders,
             pending_now: Vec::new(),
             demo,
             now,
@@ -286,6 +294,28 @@ impl App {
         let config = self.config_file.load(|_| {})?;
         self.apply_config(config);
         Ok(())
+    }
+
+    /// Show the reminders that came due: as notifications, or in the window in the
+    /// demo (and when a notification cannot be shown).
+    fn remind(&mut self) -> Task<Message> {
+        let due = self.reminders.check(&self.store, self.tz, Utc::now());
+        if due.is_empty() || !self.config.reminders.notify {
+            return Task::none();
+        }
+        let mut tasks = Vec::new();
+        for d in due {
+            let (title, body) = (d.title(), d.body(self.h24));
+            let line = format!("{title} · {}", body.lines().next().unwrap_or_default());
+            if self.demo {
+                self.say(line);
+            } else {
+                tasks.push(Task::perform(crate::notify::show(title, body), move |r| {
+                    Message::Notified(line.clone(), r)
+                }));
+            }
+        }
+        Task::batch(tasks)
     }
 
     pub(crate) fn say(&mut self, message: impl Into<String>) {
@@ -756,6 +786,12 @@ impl App {
             .or(self.store.calendars.iter().find(|c| !c.read_only))
             .map(|c| c.id.clone())
             .unwrap_or_default();
+        let alarms = self
+            .config
+            .reminders
+            .for_event(all_day)
+            .map(|r| vec![r.to_alarm(None, all_day)])
+            .unwrap_or_default();
         self.editor = Some(Editor::new(
             None,
             String::new(),
@@ -767,6 +803,7 @@ impl App {
             String::new(),
             "",
             self.h24,
+            self.reminder_setup(alarms),
         ));
         operation::focus(editor::TITLE_ID)
     }
@@ -809,8 +846,13 @@ impl App {
             inst.location.clone(),
             &inst.description,
             self.h24,
+            self.reminder_setup(inst.alarms.clone()),
         ));
         operation::focus(editor::TITLE_ID)
+    }
+
+    fn reminder_setup(&self, alarms: Vec<icedcal_core::Alarm>) -> ReminderSetup {
+        ReminderSetup { alarms, defaults: self.config.reminders.clone(), tz: self.tz }
     }
 
     fn save_editor(&mut self) {
@@ -820,7 +862,7 @@ impl App {
         let description = e.description_text();
         let Some(target) = e.target.clone() else {
             let (tz, rule) = (self.tz, e.rule.rule().cloned());
-            let obj = new_object(
+            let mut obj = new_object(
                 &e.title,
                 e.start,
                 e.end,
@@ -830,6 +872,9 @@ impl App {
                 rule.as_ref(),
                 tz,
             );
+            if let Some(item) = obj.items.first_mut() {
+                item.set_alarms(e.alarms());
+            }
             self.commit("Event added", |a| {
                 a.store.add(&e.calendar, obj);
                 Ok(())
@@ -849,6 +894,7 @@ impl App {
                 (RuleState::None, true) => Some(None),
                 (RuleState::Rule(r), true) => Some(Some(r.clone())),
             },
+            alarms: e.changed_alarms(),
         };
         if target.recurring {
             self.scope = Some(ScopeAsk {
@@ -1104,6 +1150,13 @@ impl App {
                 }
             }
             Message::Synced(report) => return self.synced(*report),
+            Message::Remind => return self.remind(),
+            Message::Notified(text, result) => {
+                if let Err(e) = result {
+                    eprintln!("icedcal: cannot show a notification: {e}");
+                    self.say(text);
+                }
+            }
             Message::EditSelected => {
                 if let Some((id, _)) = self.selected.clone() {
                     return self.edit(&id);
@@ -1347,7 +1400,8 @@ impl App {
         // config.toml is checked every second, so a theme being written shows as it is saved.
         let config = time::every(Duration::from_secs(1)).map(|_| Message::ConfigCheck);
         let sync = time::every(SYNC_EVERY).map(|_| Message::SyncAll);
-        Subscription::batch([events, time::every(every).map(|_| Message::Tick), config, sync])
+        let remind = time::every(REMIND_EVERY).map(|_| Message::Remind);
+        Subscription::batch([events, time::every(every).map(|_| Message::Tick), config, sync, remind])
     }
 }
 

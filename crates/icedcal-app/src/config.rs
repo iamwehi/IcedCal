@@ -6,6 +6,11 @@
 //! week_start = "monday"
 //! clock = "24h"           # or "12h"
 //!
+//! [reminders]
+//! notifications = true    # show reminders as notifications while IcedCal runs
+//! timed = "15m"           # added to new events: "none", "10m", "1h", "1d", "1w" before
+//! all_day = "none"        # added to new all-day events: "09:00" on the day, "1d 09:00"
+//!
 //! [themes.dusk]
 //! name = "Dusk"           # shown in the theme list; the key if left out
 //! base = "dark"           # the theme to start from
@@ -29,6 +34,7 @@ use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::colors::parse_hex;
 use crate::dates::WD_LONG;
+use crate::reminders::{self, Defaults};
 use crate::settings::theme_key;
 use crate::theme::{Palette, Rgba, ThemeId};
 
@@ -101,6 +107,7 @@ pub struct Config {
     pub h24: bool,
     pub themes: Vec<CustomTheme>,
     pub accounts: Vec<AccountDef>,
+    pub reminders: Defaults,
     pub problems: Vec<String>,
 }
 
@@ -112,6 +119,7 @@ impl Default for Config {
             h24: true,
             themes: Vec::new(),
             accounts: Vec::new(),
+            reminders: Defaults::default(),
             problems: Vec::new(),
         }
     }
@@ -246,8 +254,37 @@ impl Config {
             }
         }
 
+        if let Some(r) = root.get("reminders") {
+            match r.as_table_like() {
+                None => problems.push("`reminders` should be a table, as in [reminders]".into()),
+                Some(t) => {
+                    for (k, v) in t.iter() {
+                        match k {
+                            "notifications" => match v.as_bool() {
+                                Some(b) => cfg.reminders.notify = b,
+                                None => problems.push("reminders.notifications should be true or false".into()),
+                            },
+                            "timed" | "all_day" => {
+                                let parsed = match v.as_str() {
+                                    None => Err("should be text in quotes".to_string()),
+                                    Some(s) if k == "timed" => reminders::parse_timed(s),
+                                    Some(s) => reminders::parse_all_day(s),
+                                };
+                                match (parsed, k) {
+                                    (Ok(r), "timed") => cfg.reminders.timed = r,
+                                    (Ok(r), _) => cfg.reminders.all_day = r,
+                                    (Err(e), _) => problems.push(format!("reminders.{k}: {e}")),
+                                }
+                            }
+                            _ => problems.push(format!("unknown setting `reminders.{k}`")),
+                        }
+                    }
+                }
+            }
+        }
+
         for key in doc.as_table().iter().map(|(k, _)| k) {
-            if !["theme", "week_start", "clock", "themes", "accounts"].contains(&key) {
+            if !["theme", "week_start", "clock", "themes", "accounts", "reminders"].contains(&key) {
                 problems.push(format!("unknown setting `{key}`"));
             }
         }
@@ -363,6 +400,12 @@ theme = "dark"          # dark, dark-hard, dark-soft, light, light-hard, light-s
 week_start = "monday"
 clock = "24h"           # or "12h"
 
+[reminders]
+notifications = true    # show reminders as notifications while IcedCal runs
+timed = "15m"           # added to new events: "none", or how long before: "10m", "1h", "1d", "1w"
+all_day = "none"        # added to new all-day events: "none", a time on the day ("09:00"),
+                        # or days before at a time ("1d 09:00")
+
 # A theme of your own. Start from a built-in one and change any colour token:
 # the Everforest colours (bg0 … bg5, bg_dim, fg, red, orange, yellow, green, aqua,
 # blue, purple, grey0 … grey2) or a role (surface, text, primary, cal_green_fill, …).
@@ -470,6 +513,23 @@ pub fn set_clock(doc: &mut DocumentMut, h24: bool) {
     doc["clock"] = value(if h24 { "24h" } else { "12h" });
 }
 
+fn reminders_table(doc: &mut DocumentMut) -> &mut Table {
+    if doc.get("reminders").and_then(Item::as_table).is_none() {
+        doc["reminders"] = Item::Table(Table::new());
+    }
+    doc["reminders"].as_table_mut().expect("just made")
+}
+
+pub fn set_notify(doc: &mut DocumentMut, on: bool) {
+    reminders_table(doc)["notifications"] = value(on);
+}
+
+/// The reminder added to new events, timed or all-day.
+pub fn set_default_reminder(doc: &mut DocumentMut, all_day: bool, r: Option<&reminders::Reminder>) {
+    let key = if all_day { "all_day" } else { "timed" };
+    reminders_table(doc)[key] = value(reminders::setting(r));
+}
+
 /// Replace the account whose id is `old` (or add one when `None`), keeping any keys of
 /// its section this window does not know.
 pub fn put_account(doc: &mut DocumentMut, old: Option<&str>, acc: &AccountDef) {
@@ -512,6 +572,32 @@ mod tests {
         let c = Config::parse(TEMPLATE).unwrap();
         assert!(c.problems.is_empty(), "{:?}", c.problems);
         assert_eq!((c.theme.as_str(), c.week_start, c.h24), ("dark", 0, true));
+        assert_eq!(c.reminders, Defaults::default());
+    }
+
+    #[test]
+    fn reminder_settings() {
+        use crate::reminders::Reminder;
+        let c = Config::parse("[reminders]\nnotifications = false\ntimed = \"1h\"\nall_day = \"1d 18:00\"\n").unwrap();
+        assert!(c.problems.is_empty(), "{:?}", c.problems);
+        assert!(!c.reminders.notify);
+        assert_eq!(c.reminders.for_event(false), Some(&Reminder::Before { amount: 1, unit: reminders::Unit::Hours }));
+        assert_eq!(c.reminders.for_event(true), Some(&Reminder::DayAt { days: 1, minutes: 18 * 60 }));
+        let c = Config::parse("[reminders]\ntimed = \"soon\"\nall_day = 9\nloud = true\n").unwrap();
+        assert_eq!(c.problems.len(), 3, "{:?}", c.problems);
+        assert_eq!(c.reminders, Defaults::default());
+
+        // Settings writes the table, made if missing, without touching the rest.
+        let mut doc: DocumentMut = "theme = \"light\" # mine\n".parse().unwrap();
+        set_notify(&mut doc, false);
+        set_default_reminder(&mut doc, true, Some(&Reminder::DayAt { days: 0, minutes: 540 }));
+        set_default_reminder(&mut doc, false, None);
+        let text = doc.to_string();
+        assert!(text.contains("# mine") && text.contains("[reminders]"), "{text}");
+        let c = Config::parse(&text).unwrap();
+        assert!(c.problems.is_empty(), "{:?}", c.problems);
+        assert_eq!((c.reminders.notify, c.reminders.timed.clone()), (false, None));
+        assert_eq!(c.reminders.all_day, Some(Reminder::DayAt { days: 0, minutes: 540 }));
     }
 
     #[test]

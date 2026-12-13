@@ -440,6 +440,16 @@ impl App {
             lines += (text_width(&s, ts::BODY) / (POP_W - 58.0)).ceil().max(1.0) * 20.0 + 8.0;
             col = col.push(row_of("repeat", styled(s, ts::BODY).into()));
         }
+        if !inst.alarms.is_empty() {
+            let words: Vec<String> = inst
+                .alarms
+                .iter()
+                .map(|a| crate::reminders::Reminder::from_alarm(a, inst.all_day).describe(self.h24, self.tz))
+                .collect();
+            let s = words.join(", ");
+            lines += (text_width(&s, ts::BODY) / (POP_W - 58.0)).ceil().max(1.0) * 20.0 + 8.0;
+            col = col.push(row_of("bell", styled(s, ts::BODY).into()));
+        }
         if !inst.location.is_empty() {
             lines += (text_width(&inst.location, ts::BODY) / (POP_W - 58.0))
                 .ceil()

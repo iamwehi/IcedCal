@@ -151,6 +151,7 @@ macro_rules! icons {
 }
 
 icons!(
+    "bell",
     "calendar",
     "check",
     "chevron-down",

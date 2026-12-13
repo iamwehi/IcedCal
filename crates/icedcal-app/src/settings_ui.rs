@@ -1,4 +1,4 @@
-//! The Settings dialog: General (theme, week, clock), Accounts, Calendars. What it
+//! The Settings dialog: General (theme, week, clock, reminders), Accounts, Calendars. What it
 //! changes goes into `config.toml`, except calendar colours and visibility, which are
 //! kept with the calendars.
 
@@ -9,6 +9,7 @@ use crate::app::{App, Message};
 use crate::colors::{self, Tint};
 use crate::config::{self, AccountDef, ThemeOption, host_of};
 use crate::dates::{WD_LONG, fmt_time};
+use crate::reminders::{Reminder, Unit};
 use crate::style::{self, Btn, c, icon, styled, weighted};
 use crate::theme::{Palette, radius, text as ts};
 use crate::widgets;
@@ -52,6 +53,9 @@ pub enum SetMsg {
     Theme(ThemeOption),
     WeekStart(Weekday),
     Clock(bool),
+    Notify(bool),
+    /// The reminder for new events: all-day ones if `true`.
+    DefaultReminder(bool, ReminderChoice),
     OpenConfig,
     NewAccount,
     EditAccount(String),
@@ -78,6 +82,42 @@ impl std::fmt::Display for Weekday {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(WD_LONG[self.0])
     }
+}
+
+/// A default reminder in the list, or none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReminderChoice {
+    value: Option<Reminder>,
+    label: String,
+}
+
+impl std::fmt::Display for ReminderChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+/// The usual defaults, with `current` added if it is something else.
+fn reminder_choices(all_day: bool, current: Option<&Reminder>, h24: bool) -> (Vec<ReminderChoice>, ReminderChoice) {
+    let usual: Vec<Reminder> = if all_day {
+        [(0, 9), (1, 9), (1, 18), (2, 9), (7, 9)]
+            .map(|(days, h)| Reminder::DayAt { days, minutes: h * 60 })
+            .to_vec()
+    } else {
+        [(0, Unit::Minutes), (5, Unit::Minutes), (10, Unit::Minutes), (15, Unit::Minutes), (30, Unit::Minutes), (1, Unit::Hours), (2, Unit::Hours), (1, Unit::Days)]
+            .map(|(amount, unit)| Reminder::Before { amount, unit })
+            .to_vec()
+    };
+    let choice = |r: Option<&Reminder>| ReminderChoice {
+        value: r.cloned(),
+        label: r.map_or("None".into(), |r| r.describe(h24, chrono_tz::Tz::UTC)),
+    };
+    let mut list: Vec<ReminderChoice> = std::iter::once(choice(None)).chain(usual.iter().map(|r| choice(Some(r)))).collect();
+    let selected = choice(current);
+    if !list.contains(&selected) {
+        list.push(selected.clone());
+    }
+    (list, selected)
 }
 
 const WIDTH: f32 = 640.0;
@@ -116,6 +156,10 @@ impl App {
             SetMsg::Theme(t) => return self.update(Message::Theme(t.key)),
             SetMsg::WeekStart(Weekday(d)) => self.config_or_say(|doc| config::set_week_start(doc, d)),
             SetMsg::Clock(h24) => self.config_or_say(|doc| config::set_clock(doc, h24)),
+            SetMsg::Notify(on) => self.config_or_say(|doc| config::set_notify(doc, on)),
+            SetMsg::DefaultReminder(all_day, choice) => {
+                self.config_or_say(|doc| config::set_default_reminder(doc, all_day, choice.value.as_ref()))
+            }
             SetMsg::OpenConfig => self.open_config(),
             SetMsg::NewAccount => {
                 ui.confirm_remove = None;
@@ -345,10 +389,43 @@ impl App {
             &[("24-hour", SetMsg::Clock(true), 88.0), ("12-hour", SetMsg::Clock(false), 88.0)],
             Some(if self.h24 { 0 } else { 1 }),
         );
+        let defaults = &self.config.reminders;
+        let reminder_pick = |all_day: bool, label: &'static str| -> Element<'static, SetMsg> {
+            let (list, selected) = reminder_choices(all_day, defaults.for_event(all_day), self.h24);
+            column![
+                styled(label, ts::CAPTION).color(muted),
+                pick_list(list, Some(selected), move |c| SetMsg::DefaultReminder(all_day, c))
+                    .font(style::sans(400))
+                    .text_size(14)
+                    .padding([6, 10])
+                    .width(240)
+                    .style(style::pick_list_style(p, false))
+                    .menu_style(style::menu_style(p)),
+            ]
+            .spacing(4)
+            .into()
+        };
+        let notify_help = if self.demo {
+            "In the demo, reminders show in the window."
+        } else {
+            "While IcedCal is open. Other apps that sync the same calendars remind you too."
+        };
+        let reminder_settings: Element<'static, SetMsg> = column![
+            column![
+                widgets::switch(p, "Show notifications", defaults.notify, SetMsg::Notify),
+                styled(notify_help, ts::CAPTION).color(muted),
+            ]
+            .spacing(4),
+            reminder_pick(false, "New events"),
+            reminder_pick(true, "New all-day events"),
+        ]
+        .spacing(12)
+        .into();
         let mut col = column![
             field("Theme", theme_pick),
             field("Week starts on", week.into()),
             field("Time", clock),
+            field("Reminders", reminder_settings),
         ]
         .spacing(16);
         if !self.config.problems.is_empty() {

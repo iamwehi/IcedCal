@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use chrono::{NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
 use icedcal_core::ical::localize;
-use icedcal_core::{CalendarObject, EditOutcome, EditScope, IcalTime, Item};
+use icedcal_core::{Alarm, CalendarObject, EditOutcome, EditScope, IcalTime, Item};
 use serde::{Deserialize, Serialize};
 
 use crate::dates::{add_days, start_of_day};
@@ -149,6 +149,8 @@ pub struct Instance {
     pub changed: bool,
     /// The series' rule in words, for the popover.
     pub rule_text: Option<String>,
+    /// The occurrence's alarms (its override's, or the series').
+    pub alarms: Vec<Alarm>,
 }
 
 impl Instance {
@@ -412,6 +414,11 @@ impl Store {
         self.revs.insert(id.to_string(), self.next_rev);
     }
 
+    /// Changes whenever any entry does.
+    pub fn version(&self) -> u64 {
+        self.next_rev
+    }
+
     /// Changes each time the entry does; a sync uses it to tell whether an upload is
     /// still current.
     pub fn rev(&self, id: &str) -> u64 {
@@ -471,6 +478,7 @@ impl Store {
             self.book.dirty.remove(id);
         }
         self.entries.retain(|e| e.calendar != cal);
+        self.next_rev += 1;
         self.book.states.remove(cal);
         self.book.tombstones.retain(|t| t.calendar != cal);
         self.calendars.retain(|c| c.id != cal);
@@ -773,6 +781,7 @@ fn entry_instances(
                 recurring,
                 changed: o.is_override,
                 rule_text: rule_text.clone(),
+                alarms: item.alarms(),
             })
         })
         .collect()
@@ -789,6 +798,8 @@ pub struct Change {
     pub description: Option<String>,
     /// `Some(None)` removes the rule; `None` leaves it alone.
     pub rule: Option<Option<Rule>>,
+    /// The alarms to have instead; `None` leaves them alone.
+    pub alarms: Option<Vec<Alarm>>,
 }
 
 impl Change {
@@ -801,6 +812,7 @@ impl Change {
             location: None,
             description: None,
             rule: None,
+            alarms: None,
         }
     }
 
@@ -835,6 +847,9 @@ impl Change {
                 old_end.as_ref().or(old_start.as_ref()),
                 tz,
             )));
+        }
+        if let Some(alarms) = &self.alarms {
+            item.set_alarms(alarms.clone());
         }
         if let Some(rule) = &self.rule {
             match (rule, item.start()) {
@@ -942,6 +957,46 @@ mod tests {
         assert_eq!(count(&store), 0);
         assert_eq!(count(&Store::open(&dir).unwrap()), 0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Reminders saved from the editor follow the scope: one occurrence gets its own,
+    /// the whole series changes every occurrence that had not been given its own.
+    #[test]
+    fn reminders_follow_the_scope() {
+        use icedcal_core::{IcalDuration, Trigger};
+        let tz: Tz = "Europe/Berlin".parse().unwrap();
+        let rule = Rule::weekly(vec![0]);
+        let mut store = Store::in_memory(vec![Calendar::local("c", "C", Tint::Named(CalColor::Green))], Vec::new());
+        let mut obj = new_object("Gym", dt("2026-12-14 18:00"), dt("2026-12-14 19:00"), false, "", "", Some(&rule), tz);
+        let alarm = |t: &str| Alarm::display(Trigger::from_start(IcalDuration::parse(t).unwrap()), "Reminder");
+        obj.items[0].set_alarms(vec![alarm("-PT15M")]);
+        let id = store.add("c", obj);
+        let weeks = |s: &Store| -> Vec<Vec<String>> {
+            s.instances(dt("2026-12-14 00:00").date(), dt("2027-01-04 00:00").date(), tz)
+                .iter()
+                .map(|i| i.alarms.iter().map(|a| a.trigger().map(|t| format!("{t:?}")).unwrap_or_default()).collect())
+                .collect()
+        };
+        let edit = |s: &mut Store, nth: usize, scope: EditScope, trigger: &str| {
+            let inst = s.instances(dt("2026-12-14 00:00").date(), dt("2027-01-04 00:00").date(), tz).remove(nth);
+            let change = Change { alarms: Some(vec![alarm(trigger)]), ..Change::times(inst.start, inst.end) };
+            let out = s.entry(&id).unwrap().obj.edit(inst.rid.as_ref(), scope, tz, |it| change.apply_to(it, tz)).unwrap();
+            s.apply(&id, out, None);
+        };
+        let fifteen = weeks(&store)[0].clone();
+
+        edit(&mut store, 1, EditScope::ThisOccurrence, "-PT1H");
+        let w = weeks(&store);
+        assert_eq!(w.len(), 3);
+        assert_eq!(w[0], fifteen);
+        assert_ne!(w[1], fifteen);
+        assert_eq!(w[2], fifteen);
+
+        edit(&mut store, 0, EditScope::AllOccurrences, "PT0S");
+        let w = weeks(&store);
+        assert_eq!(w[0], w[2]);
+        assert_ne!(w[0], fifteen);
+        assert_ne!(w[1], w[0], "the occurrence with its own reminder keeps it");
     }
 
     /// What an account has to upload follows every kind of change, undo included,
