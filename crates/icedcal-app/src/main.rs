@@ -128,6 +128,12 @@ fn main() -> iced::Result {
         .window(iced::window::Settings {
             size: iced::Size::new(1440.0, 900.0),
             min_size: Some(iced::Size::new(960.0, 600.0)),
+            // Matches the .desktop file the packages install, so docks show its icon.
+            #[cfg(target_os = "linux")]
+            platform_specific: iced::window::settings::PlatformSpecific {
+                application_id: String::from("io.github.iamwehi.IcedCal"),
+                ..Default::default()
+            },
             ..iced::window::Settings::default()
         })
         .antialiasing(true)

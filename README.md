@@ -262,7 +262,7 @@ their licences are in `crates/icedcal-app/assets/licenses`.
 - Dragging all-day events, and dragging in the month grid. Both open the editor on
   double-click instead.
 
-## CI
+## CI and releases
 
 Every push to `main` and every pull request runs `.github/workflows/ci.yml`:
 
@@ -280,3 +280,33 @@ Embark; crates nobody has audited yet are listed as exemptions in
 needs auditing (`cargo vet certify`) or exempting (`cargo vet regenerate exemptions`).
 `deny.toml` ignores two advisories, that `chrono` and `chrono-tz` are unmaintained, until
 the move to another date-time crate.
+
+Pushing a tag `vX.Y.Z` that matches the version in `Cargo.toml`, on a commit CI has
+passed, runs `.github/workflows/release.yml`. It drafts a GitHub release to check and
+publish, with these for x86_64 and aarch64 Linux and Apple silicon Macs:
+
+| File | Made by | For |
+| --- | --- | --- |
+| `icedcal-vX.Y.Z-<target>.deb` | cargo-packager | Debian, Ubuntu |
+| `icedcal-vX.Y.Z-<target>.rpm` | cargo-generate-rpm | Fedora, openSUSE |
+| `icedcal-vX.Y.Z-<target>.PKGBUILD` + `.pkg.tar.gz` | cargo-packager | Arch: `makepkg -si` next to both |
+| `icedcal-vX.Y.Z-<target>.flatpak` | `packaging/flatpak/build.sh` | any Linux: `flatpak install --user FILE` |
+| `icedcal-vX.Y.Z-aarch64-apple-darwin.dmg` | cargo-packager | macOS 11 or later (not notarized: allow it in System Settings, Privacy & Security, on first launch) |
+
+Every file is listed in `SHA256SUMS` and signed with cosign; `release.yml` shows how to
+verify. On NixOS, `flake.nix` builds from source (`nix run github:iamwehi/IcedCal`, or
+its `overlays.default` in a configuration); the release checks that it builds.
+
+The cargo-packager and cargo-generate-rpm settings are in `crates/icedcal-app/Cargo.toml`;
+icons, the desktop entry, the Flatpak manifest and the Nix package are in `packaging/`.
+To make the macOS app locally:
+
+```sh
+cargo install cargo-packager --locked
+cargo build --release -p icedcal-app --target aarch64-apple-darwin
+CI=true cargo packager --release -p icedcal-app --target aarch64-apple-darwin --formats dmg --out-dir "$PWD/dist"
+```
+
+(`CI=true` skips arranging the DMG window through Finder, which needs permission to
+control Finder.) The Linux builds use the glibc of GitHub's `ubuntu-latest` runner, so the
+.deb and .rpm need a distribution at least as new; the Flatpak runs anywhere.
