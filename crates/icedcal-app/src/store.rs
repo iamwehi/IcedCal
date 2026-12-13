@@ -1,5 +1,6 @@
-//! The events the window shows: calendars, and one `CalendarObject` per resource, kept
-//! on disk as `.ics` files. Grids draw [`Instance`]s, never the stored objects.
+//! The events and tasks the window shows: calendars, and one `CalendarObject` per
+//! resource, kept on disk as `.ics` files. Grids and the task list draw [`Instance`]s,
+//! never the stored objects.
 //!
 //! Layout on disk (under the data directory):
 //! ```text
@@ -13,10 +14,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use chrono_tz::Tz;
 use icedcal_core::ical::localize;
-use icedcal_core::{Alarm, CalendarObject, EditOutcome, EditScope, IcalTime, Item};
+use icedcal_core::{
+    Alarm, CalendarObject, EditOutcome, EditScope, IcalTime, Item, ItemKind, Occurrence, TodoStatus,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::dates::{add_days, start_of_day};
@@ -45,10 +48,20 @@ pub struct Calendar {
     /// The picked colour has not reached the server yet.
     #[serde(default, skip_serializing_if = "is_false")]
     pub color_unsent: bool,
+    /// Takes events. A server's task list does not.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub events: bool,
+    /// Takes tasks. Some servers keep events and tasks in separate calendars.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub todos: bool,
 }
 
 fn is_false(b: &bool) -> bool {
     !b
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
 }
 
 impl Calendar {
@@ -63,6 +76,16 @@ impl Calendar {
             read_only: false,
             color_pinned: false,
             color_unsent: false,
+            events: true,
+            todos: true,
+        }
+    }
+
+    /// Whether it takes items of this kind.
+    pub fn takes(&self, kind: ItemKind) -> bool {
+        match kind {
+            ItemKind::Event => self.events,
+            ItemKind::Todo => self.todos,
         }
     }
 }
@@ -74,6 +97,8 @@ pub struct ServerCalendar {
     pub name: String,
     pub color: Option<String>,
     pub read_only: bool,
+    pub events: bool,
+    pub todos: bool,
 }
 
 /// Where an entry lives on its server.
@@ -151,6 +176,33 @@ pub struct Instance {
     pub rule_text: Option<String>,
     /// The occurrence's alarms (its override's, or the series').
     pub alarms: Vec<Alarm>,
+    /// Set for a task (VTODO), whose `start` and `end` are both its due time, or its
+    /// start if it has no due date (midnight for dates). See [`Task`].
+    pub task: Option<Task>,
+}
+
+/// What a task has beyond an occurrence.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Task {
+    /// Wall-clock due time; midnight for a due date. `None` for a task without one.
+    pub due: Option<NaiveDateTime>,
+    pub status: TodoStatus,
+    /// When it was ticked off.
+    pub completed: Option<NaiveDateTime>,
+    /// 1 (highest) to 9 (lowest).
+    pub priority: Option<u8>,
+}
+
+impl Task {
+    pub fn is_done(&self) -> bool {
+        self.status.is_closed()
+    }
+
+    /// Due before `now`: a due date before today, or a due time already past.
+    pub fn is_overdue(&self, all_day: bool, now: NaiveDateTime) -> bool {
+        !self.is_done()
+            && self.due.is_some_and(|d| if all_day { d.date() < now.date() } else { d < now })
+    }
 }
 
 impl Instance {
@@ -280,6 +332,31 @@ impl Store {
             }
         }
         out.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
+        out
+    }
+
+    /// The tasks of visible calendars: for each, the occurrence still to do (for a
+    /// repeating one, see [`CalendarObject::current_todo`]), and what was ticked off.
+    pub fn tasks(&self, now: DateTime<Utc>, tz: Tz) -> Vec<Instance> {
+        let mut out = Vec::new();
+        for e in &self.entries {
+            let Some(cal) = self.calendar(&e.calendar).filter(|c| c.visible) else {
+                continue;
+            };
+            if e.obj.kind() != ItemKind::Todo {
+                continue;
+            }
+            let current = match e.obj.current_todo(now, tz) {
+                Ok(c) => c,
+                Err(err) => {
+                    eprintln!("icedcal: cannot expand {}: {err}", e.id);
+                    None
+                }
+            };
+            for o in current.into_iter().chain(e.obj.closed_todos()) {
+                out.push(task_instance(e, cal.color, &o, tz));
+            }
+        }
         out
     }
 
@@ -500,6 +577,8 @@ impl Store {
                 Some(c) => {
                     c.name = s.name.clone();
                     c.read_only = s.read_only;
+                    c.events = s.events;
+                    c.todos = s.todos;
                     if !c.color_pinned {
                         c.color = Tint::from_server(s.color.as_deref(), c.color);
                     }
@@ -517,6 +596,8 @@ impl Store {
                         read_only: s.read_only,
                         color_pinned: false,
                         color_unsent: false,
+                        events: s.events,
+                        todos: s.todos,
                     });
                 }
             }
@@ -729,15 +810,7 @@ fn entry_instances(
     ) else {
         return Vec::new();
     };
-    let master = e.obj.master();
-    let recurring = master.is_some_and(Item::is_recurring);
-    let rule_text = master.filter(|_| recurring).map(|m| {
-        let start = m.start().map(|s| local_of(&s, tz).date()).unwrap_or(from);
-        m.rrule()
-            .and_then(|r| Rule::from_rrule(&r, start, tz))
-            .map(|r| r.describe(start))
-            .unwrap_or_else(|| "Repeats".to_string())
-    });
+    let (recurring, rule_text) = series_of(e, tz);
     let occs = match e.obj.occurrences(from_utc, to_utc, tz) {
         Ok(o) => o,
         Err(err) => {
@@ -748,7 +821,7 @@ fn entry_instances(
     occs.into_iter()
         .filter_map(|o| {
             let item = &e.obj.items[o.item_index];
-            if item.kind() != icedcal_core::ItemKind::Event {
+            if item.kind() != ItemKind::Event {
                 return None;
             }
             let start_t = o.start.as_ref()?;
@@ -782,9 +855,58 @@ fn entry_instances(
                 changed: o.is_override,
                 rule_text: rule_text.clone(),
                 alarms: item.alarms(),
+                task: None,
             })
         })
         .collect()
+}
+
+/// Whether the entry repeats, and its rule in words.
+fn series_of(e: &Entry, tz: Tz) -> (bool, Option<String>) {
+    let master = e.obj.master();
+    let recurring = master.is_some_and(Item::is_recurring);
+    let text = master.filter(|_| recurring).map(|m| {
+        let start = m.anchor().map(|s| local_of(&s, tz).date()).unwrap_or_default();
+        m.rrule()
+            .and_then(|r| Rule::from_rrule(&r, start, tz))
+            .map(|r| r.describe(start))
+            .unwrap_or_else(|| "Repeats".to_string())
+    });
+    (recurring, text)
+}
+
+/// One task occurrence as the task list shows it.
+fn task_instance(e: &Entry, color: Tint, o: &Occurrence, tz: Tz) -> Instance {
+    let item = &e.obj.items[o.item_index];
+    let (recurring, rule_text) = series_of(e, tz);
+    let due = o.end.as_ref();
+    let shown = due.or(o.start.as_ref());
+    let at = shown.map(|t| local_of(t, tz)).unwrap_or_default();
+    Instance {
+        id: InstanceId {
+            entry: e.id.clone(),
+            rid: o.recurrence_id.as_ref().map(IcalTime::recurrence_key),
+        },
+        rid: o.recurrence_id.clone(),
+        calendar: e.calendar.clone(),
+        color,
+        title: item.summary().unwrap_or_default(),
+        location: item.location().unwrap_or_default(),
+        description: item.description().unwrap_or_default(),
+        start: at,
+        end: at,
+        all_day: shown.is_none_or(IcalTime::is_date),
+        recurring,
+        changed: o.is_override,
+        rule_text,
+        alarms: item.alarms(),
+        task: Some(Task {
+            due: due.map(|t| local_of(t, tz)),
+            status: item.todo_status(),
+            completed: item.completed_at().map(|u| u.with_timezone(&tz).naive_local()),
+            priority: item.priority(),
+        }),
+    }
 }
 
 /// What an edit asks for, from the editor or from a drag.
@@ -800,6 +922,10 @@ pub struct Change {
     pub rule: Option<Option<Rule>>,
     /// The alarms to have instead; `None` leaves them alone.
     pub alarms: Option<Vec<Alarm>>,
+    /// Tasks: the due time (with `all_day` for a date), or `Some(None)` for none.
+    pub due: Option<Option<NaiveDateTime>>,
+    /// Tasks: 1 (highest) to 9, or `Some(None)` for none.
+    pub priority: Option<Option<u8>>,
 }
 
 impl Change {
@@ -813,6 +939,19 @@ impl Change {
             description: None,
             rule: None,
             alarms: None,
+            due: None,
+            priority: None,
+        }
+    }
+
+    /// A task's new due time.
+    pub fn due(due: Option<NaiveDateTime>, all_day: bool) -> Self {
+        Change {
+            start: None,
+            end: None,
+            all_day: Some(all_day),
+            due: Some(due),
+            ..Change::times(NaiveDateTime::default(), NaiveDateTime::default())
         }
     }
 
@@ -848,16 +987,81 @@ impl Change {
                 tz,
             )));
         }
+        if let Some(due) = self.due {
+            set_due(item, due, all_day, tz);
+        }
+        if let Some(p) = self.priority {
+            item.set_priority(p);
+        }
         if let Some(alarms) = &self.alarms {
             item.set_alarms(alarms.clone());
         }
         if let Some(rule) = &self.rule {
-            match (rule, item.start()) {
+            match (rule, item.anchor()) {
                 (Some(r), Some(dtstart)) => item.set_rrule(Some(&r.to_rrule(&dtstart, tz))),
                 _ => item.set_rrule(None),
             }
         }
     }
+}
+
+/// Move a task's due time. A start moves along with it, keeping its distance; with no
+/// due time left, a repeating task without a start stops repeating, having nothing
+/// to repeat from.
+fn set_due(item: &mut Item, due: Option<NaiveDateTime>, all_day: bool, tz: Tz) {
+    let old_due = item.due();
+    let old_start = item.start();
+    let Some(d) = due else {
+        item.set_due(None);
+        if old_start.is_none() {
+            item.set_rrule(None);
+            item.component_mut().remove_properties("RDATE");
+            item.component_mut().remove_properties("EXDATE");
+        }
+        return;
+    };
+    let new_due = ical_of(d, all_day, old_due.as_ref().or(old_start.as_ref()), tz);
+    if let Some(s) = &old_start {
+        let s_local = local_of(s, tz);
+        let new_start = match &old_due {
+            Some(od) => s_local + (d - local_of(od, tz)),
+            None => s_local.min(d),
+        };
+        let new_start = if all_day { start_of_day(new_start.date()) } else { new_start };
+        if new_start != s_local || s.is_date() != all_day {
+            item.set_start(Some(ical_of(new_start, all_day, Some(s), tz)));
+        }
+    }
+    item.set_due(Some(new_due));
+}
+
+/// A new task.
+pub fn new_task(
+    title: &str,
+    due: Option<NaiveDateTime>,
+    all_day: bool,
+    description: &str,
+    rule: Option<&Rule>,
+    priority: Option<u8>,
+    tz: Tz,
+) -> CalendarObject {
+    let mut item = Item::new_todo(title);
+    if title.trim().is_empty() {
+        item.set_summary(None);
+    }
+    if let Some(d) = due {
+        item.set_due(Some(if all_day { IcalTime::Date(d.date()) } else { IcalTime::zoned(d, tz) }));
+    }
+    if !description.trim().is_empty() {
+        item.set_description(Some(description));
+    }
+    item.set_priority(priority);
+    if let (Some(r), Some(anchor)) = (rule, item.anchor()) {
+        item.set_rrule(Some(&r.to_rrule(&anchor, tz)));
+    }
+    let mut obj = CalendarObject::new(item);
+    obj.sync_timezones();
+    obj
 }
 
 /// A new one-time or repeating event.
@@ -999,6 +1203,56 @@ mod tests {
         assert_ne!(w[1], w[0], "the occurrence with its own reminder keeps it");
     }
 
+    /// Tasks: listed per occurrence, ticked off one at a time, and moved by their due
+    /// time, a start going along.
+    #[test]
+    fn tasks_through_the_store() {
+        use chrono::TimeZone;
+        let tz: Tz = "Europe/Berlin".parse().unwrap();
+        let now = tz.from_local_datetime(&dt("2026-12-13 12:00")).unwrap().with_timezone(&Utc);
+        let cals = vec![Calendar::local("c", "C", Tint::Named(CalColor::Green))];
+        let mut store = Store::in_memory(cals, Vec::new());
+        let rule = Rule::weekly(vec![0]);
+        let weekly = store.add("c", new_task("Bins", Some(dt("2026-12-07 00:00")), true, "", Some(&rule), Some(1), tz));
+        let once = store.add("c", new_task("Call", Some(dt("2026-12-15 17:00")), false, "", None, None, tz));
+        assert!(store.entry(&weekly).unwrap().obj.to_ics().contains("RRULE:FREQ=WEEKLY"));
+        assert!(store.instances(dt("2026-12-01 00:00").date(), dt("2027-01-01 00:00").date(), tz).is_empty(), "tasks stay off the grid");
+
+        let due = |s: &Store, id: &str| -> Vec<(Option<NaiveDateTime>, bool)> {
+            s.tasks(now, tz).into_iter().filter(|t| t.id.entry == id).map(|t| {
+                let k = t.task.unwrap();
+                (k.due, k.is_done())
+            }).collect()
+        };
+        assert_eq!(due(&store, &weekly), [(Some(dt("2026-12-07 00:00")), false)]);
+
+        // Ticking off the overdue one brings up the next.
+        let t = store.tasks(now, tz).into_iter().find(|t| t.id.entry == weekly).unwrap();
+        let out = store.entry(&weekly).unwrap().obj.set_todo_done(t.rid.as_ref(), true, tz).unwrap();
+        store.apply(&weekly, out, None);
+        assert_eq!(due(&store, &weekly), [(Some(dt("2026-12-14 00:00")), false), (Some(dt("2026-12-07 00:00")), true)]);
+
+        // Moving the whole series by its due date.
+        let t = store.tasks(now, tz).into_iter().find(|t| t.id.entry == weekly && !t.task.as_ref().unwrap().is_done()).unwrap();
+        let change = Change { title: Some("Bins out".into()), ..Change::due(Some(dt("2026-12-15 00:00")), true) };
+        let out = store.entry(&weekly).unwrap().obj.edit(t.rid.as_ref(), EditScope::AllOccurrences, tz, |it| change.apply_to(it, tz)).unwrap();
+        store.apply(&weekly, out, None);
+        let open: Vec<_> = store.tasks(now, tz).into_iter().filter(|t| t.id.entry == weekly && !t.task.as_ref().unwrap().is_done()).collect();
+        assert_eq!(open.len(), 1);
+        assert_eq!((open[0].title.as_str(), open[0].task.as_ref().unwrap().due), ("Bins out", Some(dt("2026-12-15 00:00"))));
+
+        // A start keeps its distance from the due time; no due time, no repeating.
+        let mut item = store.entry(&once).unwrap().obj.items[0].clone();
+        item.set_start(Some(IcalTime::zoned(dt("2026-12-15 09:00"), tz)));
+        Change::due(Some(dt("2026-12-16 18:00")), false).apply_to(&mut item, tz);
+        assert_eq!(item.start().map(|s| local_of(&s, tz)), Some(dt("2026-12-16 10:00")));
+        assert_eq!(item.due().map(|s| local_of(&s, tz)), Some(dt("2026-12-16 18:00")));
+        let mut series = store.entry(&weekly).unwrap().obj.items[0].clone();
+        Change::due(None, true).apply_to(&mut series, tz);
+        assert!(series.due().is_none() && !series.is_recurring());
+        assert_eq!(series.priority(), Some(1));
+    }
+
     /// What an account has to upload follows every kind of change, undo included,
     /// and changes from the server are neither uploaded nor undone.
     #[test]
@@ -1006,7 +1260,7 @@ mod tests {
         let tz: Tz = "Europe/Berlin".parse().unwrap();
         let acc = "0123456789abcdef";
         let mut store = Store::in_memory(vec![Calendar::local("here", "Here", Tint::Named(CalColor::Green))], Vec::new());
-        let listed = [ServerCalendar { href: "/dav/cal/".into(), name: "Cal".into(), color: Some("#ff8800".into()), read_only: false }];
+        let listed = [ServerCalendar { href: "/dav/cal/".into(), name: "Cal".into(), color: Some("#ff8800".into()), read_only: false, events: true, todos: true }];
         store.server_calendars(acc, &listed);
         let cal = remote_calendar_id(acc, "/dav/cal/");
         assert_eq!(store.calendar(&cal).unwrap().color, Tint::Rgb(crate::theme::Rgba::new(255, 136, 0, 1.0)));

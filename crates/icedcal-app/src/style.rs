@@ -163,6 +163,7 @@ icons!(
     "eye-off",
     "info",
     "keyboard",
+    "list-checks",
     "map-pin",
     "minus",
     "move-horizontal",

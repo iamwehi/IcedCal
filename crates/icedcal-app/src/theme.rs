@@ -583,6 +583,8 @@ pub mod size {
     pub const TOOLBAR_H: f32 = 52.0;
     /// Sidebar width when open.
     pub const SIDEBAR_W: f32 = 248.0;
+    /// The task list beside the grid.
+    pub const TASKS_W: f32 = 320.0;
     /// Width of the hour-label gutter left of the day columns.
     pub const GUTTER_W: f32 = 56.0;
     /// Height of the day header row.

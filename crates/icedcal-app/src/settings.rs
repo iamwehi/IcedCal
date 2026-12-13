@@ -22,6 +22,8 @@ pub struct Settings {
     pub hour_height: f32,
     pub sidebar: bool,
     pub view: View,
+    /// The task list is open.
+    pub tasks: bool,
 }
 
 impl Default for Settings {
@@ -31,6 +33,7 @@ impl Default for Settings {
             hour_height: crate::theme::size::HOUR_H_DEFAULT,
             sidebar: true,
             view: View::Grid,
+            tasks: false,
         }
     }
 }

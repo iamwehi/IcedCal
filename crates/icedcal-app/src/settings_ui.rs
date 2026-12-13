@@ -110,7 +110,7 @@ fn reminder_choices(all_day: bool, current: Option<&Reminder>, h24: bool) -> (Ve
     };
     let choice = |r: Option<&Reminder>| ReminderChoice {
         value: r.cloned(),
-        label: r.map_or("None".into(), |r| r.describe(h24, chrono_tz::Tz::UTC)),
+        label: r.map_or("None".into(), |r| r.describe(h24, chrono_tz::Tz::UTC, icedcal_core::Related::Start)),
     };
     let mut list: Vec<ReminderChoice> = std::iter::once(choice(None)).chain(usual.iter().map(|r| choice(Some(r)))).collect();
     let selected = choice(current);

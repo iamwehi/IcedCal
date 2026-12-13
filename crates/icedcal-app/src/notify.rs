@@ -13,7 +13,7 @@ use chrono::{DateTime, Duration, NaiveDateTime, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
-use crate::dates::fmt_when;
+use crate::dates::{fmt_due, fmt_when};
 use crate::store::{Store, local_of};
 
 /// How far ahead the alarms are worked out at a time.
@@ -37,8 +37,10 @@ pub struct Due {
     pub start: Option<NaiveDateTime>,
     pub end: Option<NaiveDateTime>,
     pub all_day: bool,
-    /// When the event is over; a late reminder is dropped after this.
+    /// When the event is over (a task is due); a late reminder is dropped after this.
     pub ends: Option<DateTime<Utc>>,
+    /// A task's reminder: `end` is when it is due.
+    pub task: bool,
 }
 
 impl Due {
@@ -46,9 +48,11 @@ impl Due {
         if self.title.trim().is_empty() { "No title".into() } else { self.title.clone() }
     }
 
-    /// "Mon 14 Dec, 10:00 – 11:00", and the place on a second line.
+    /// "Mon 14 Dec, 10:00 – 11:00" ("Due Mon 14 Dec, 10:00" for a task), and the place
+    /// on a second line.
     pub fn body(&self, h24: bool) -> String {
         let mut out = match (self.start, self.end) {
+            (_, Some(due)) if self.task => format!("Due {}", fmt_due(due, self.all_day, h24)),
             (Some(s), Some(e)) => fmt_when(s, e.max(s), self.all_day, h24),
             (Some(s), None) | (None, Some(s)) => fmt_when(s, s, self.all_day, h24),
             (None, None) => String::new(),
@@ -188,6 +192,7 @@ fn upcoming(store: &Store, tz: Tz, from: DateTime<Utc>, to: DateTime<Utc>) -> Ve
                 end: end.map(|t| local_of(t, tz)),
                 all_day,
                 ends: end.or(start).map(|t| t.to_utc(tz)),
+                task: item.kind() == icedcal_core::ItemKind::Todo,
             });
         }
     }
@@ -273,6 +278,28 @@ mod tests {
         assert!(r.check(&store, tz, at(tz, "2026-12-14 11:31")).is_empty());
         store.calendars[0].visible = true;
         assert!(r.check(&store, tz, at(tz, "2026-12-14 11:32")).is_empty(), "11:30 was passed while hidden");
+    }
+
+    /// A task's reminder counts from when it is due, and stops once it is done.
+    #[test]
+    fn tasks_remind_until_done() {
+        use icedcal_core::Related;
+        let tz: Tz = "Europe/Berlin".parse().unwrap();
+        let rule = crate::rules::Rule::from_rrule(&icedcal_core::RecurRule::parse("FREQ=DAILY"), dt("2026-12-14 00:00").date(), tz);
+        let mut obj = crate::store::new_task("Call back", Some(dt("2026-12-14 17:00")), false, "", rule.as_ref(), None, tz);
+        let before = IcalDuration::parse("-PT15M").unwrap();
+        obj.items[0].set_alarms(vec![Alarm::display(Trigger::Relative { offset: before, related: Related::End }, "Reminder")]);
+        let day1 = obj.current_todo(at(tz, "2026-12-14 12:00"), tz).unwrap().unwrap().recurrence_id.unwrap();
+        let obj = obj.set_todo_done(Some(&day1), true, tz).unwrap().updated.unwrap();
+        let store = Store::in_memory(
+            vec![Calendar::local("c", "C", Tint::Named(CalColor::Green))],
+            vec![Entry { id: "t".into(), calendar: "c".into(), obj }],
+        );
+        let mut r = Reminders::open(None, at(tz, "2026-12-14 12:00"));
+        assert!(r.check(&store, tz, at(tz, "2026-12-14 16:50")).is_empty(), "done for the 14th");
+        let due = r.check(&store, tz, at(tz, "2026-12-15 16:45"));
+        assert_eq!(titles(&due), ["Call back"]);
+        assert_eq!(due[0].body(true), "Due Tue 15 Dec, 17:00");
     }
 
     #[test]

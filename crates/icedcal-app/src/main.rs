@@ -22,6 +22,7 @@ mod settings;
 mod settings_ui;
 mod snapshot;
 mod store;
+mod tasks;
 mod sync;
 mod style;
 mod theme;

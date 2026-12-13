@@ -9,7 +9,8 @@
 //! `left`, `right` are those keys; `select` selects the first timed event in view;
 //! `open` opens it in the editor; `select:TEXT` and `open:TEXT` take the first event
 //! whose title starts with TEXT (all-day ones too); `remind` adds a reminder in the
-//! editor; `theme:N` picks the Nth theme; `settings:TAB` opens
+//! editor; `tasks` shows the task list, `task:TEXT` opens the first task whose title
+//! starts with TEXT, `done:TEXT` ticks it off, `newtask` and `showdone` do what they say; `theme:N` picks the Nth theme; `settings:TAB` opens
 //! Settings at general, accounts or calendars; `resize:WxH` resizes the window.
 //! `wait:N` holds the screenshot back N ms (say, for an upload).
 //! `ICEDCAL_SNAPSHOT_WAIT` (ms, default 1500) delays the steps, e.g. for a first sync.
@@ -60,6 +61,20 @@ pub fn run_steps(app: &mut App) -> Task<Message> {
             "left" => key(Key::Named(Named::ArrowLeft)),
             "right" => key(Key::Named(Named::ArrowRight)),
             "remind" => Message::Editor(crate::editor::EditorMsg::AddReminder),
+            "tasks" => Message::ToggleTasks,
+            "newtask" => Message::NewTask,
+            "showdone" => Message::ShowDone(true),
+            s if s.starts_with("task:") || s.starts_with("done:") => {
+                let t = s[5..].replace('_', " ");
+                let Some(task) = app.tasks.iter().find(|i| i.title.starts_with(t.as_str())) else {
+                    continue;
+                };
+                if s.starts_with("task:") {
+                    Message::OpenTask(task.id.clone())
+                } else {
+                    Message::TaskDone(task.id.clone(), true)
+                }
+            }
             s if s.starts_with("select") || s.starts_with("open") => {
                 let named = s.split_once(':').map(|(_, t)| t.replace('_', " "));
                 let found = match &named {

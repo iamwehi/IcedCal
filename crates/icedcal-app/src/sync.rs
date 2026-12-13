@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use icedcal_core::CalendarObject;
+use icedcal_core::{CalendarObject, ItemKind};
 use icedcal_core::caldav::{CalDavClient, CalendarPatch, Credentials, Error, SyncState};
 use url::Url;
 
@@ -123,7 +123,8 @@ async fn steps(job: Job, report: &mut Report) -> Result<(), Error> {
     let mut calendars = Vec::new();
     for home in &account.calendar_homes {
         for c in client.list_calendars(home).await? {
-            if c.supports(icedcal_core::ItemKind::Event) && !calendars.iter().any(|k: &icedcal_core::caldav::Calendar| k.href == c.href) {
+            let useful = c.supports(ItemKind::Event) || c.supports(ItemKind::Todo);
+            if useful && !calendars.iter().any(|k: &icedcal_core::caldav::Calendar| k.href == c.href) {
                 calendars.push(c);
             }
         }
@@ -137,6 +138,8 @@ async fn steps(job: Job, report: &mut Report) -> Result<(), Error> {
                 name: c.name(),
                 color: c.color.clone(),
                 read_only: c.read_only,
+                events: c.supports(ItemKind::Event),
+                todos: c.supports(ItemKind::Todo),
             })
             .collect(),
     );
@@ -366,6 +369,69 @@ mod live {
         if let Err(e) = outcome {
             std::panic::resume_unwind(e.into_panic());
         }
+    }
+
+    /// A server's task-only list syncs too: it is listed as one, and tasks made and
+    /// ticked off here go up, and ones made there come down.
+    #[tokio::test]
+    async fn task_lists_with_a_server() {
+        let Ok(url) = std::env::var("ICEDCAL_TEST_CALDAV_URL") else {
+            eprintln!("ICEDCAL_TEST_CALDAV_URL not set; skipping");
+            return;
+        };
+        let def = AccountDef {
+            name: "Test".into(),
+            url,
+            username: std::env::var("ICEDCAL_TEST_CALDAV_USER").unwrap_or_else(|_| "icedcal-tasks".into()),
+            password: std::env::var("ICEDCAL_TEST_CALDAV_PASSWORD").unwrap_or_else(|_| "icedcal".into()),
+        };
+        let client = CalDavClient::new(Credentials::Basic { username: def.username.clone(), password: def.password.clone() }).unwrap();
+        let home = client.discover(&Url::parse(&def.url).unwrap()).await.unwrap().calendar_homes[0].clone();
+        let new = NewCalendar {
+            display_name: "Errands".into(),
+            color: None,
+            description: None,
+            components: vec![icedcal_core::ItemKind::Todo],
+        };
+        let cal_url = client.create_calendar(&home, &new).await.unwrap();
+        let outcome = tokio::spawn(task_scenario(def, client.clone(), cal_url.clone())).await;
+        client.delete_calendar(&cal_url).await.unwrap();
+        if let Err(e) = outcome {
+            std::panic::resume_unwind(e.into_panic());
+        }
+    }
+
+    async fn task_scenario(def: AccountDef, client: CalDavClient, cal_url: Url) {
+        let tz: Tz = "Europe/Berlin".parse().unwrap();
+        let mut store = Store::in_memory(Vec::new(), Vec::new());
+        round(&mut store, &def).await;
+        let cal = remote_calendar_id(&def.id(), cal_url.as_str());
+        let c = store.calendar(&cal).expect("the task list is listed").clone();
+        assert!(c.todos && !c.events, "a task-only list: {c:?}");
+
+        let id = store.add(&cal, crate::store::new_task("Buy stamps", Some(dt("2026-12-14 00:00")), true, "", None, Some(1), tz));
+        assert_eq!(round(&mut store, &def).await, Taken::default());
+        let href = Url::parse(&store.remote(&id).unwrap().href).unwrap();
+        let ics = client.get_object(&href).await.unwrap().ics;
+        assert!(ics.contains("BEGIN:VTODO") && ics.contains("DUE;VALUE=DATE:20261214"), "{ics}");
+
+        let done = store.entry(&id).unwrap().obj.set_todo_done(None, true, tz).unwrap();
+        store.apply(&id, done, None);
+        round(&mut store, &def).await;
+        assert!(client.get_object(&href).await.unwrap().ics.contains("STATUS:COMPLETED"));
+
+        let theirs = icedcal_core::CalendarObject::new(icedcal_core::Item::new_todo("Post the letter"));
+        client.create_object(&cal_url, &theirs).await.unwrap();
+        round(&mut store, &def).await;
+        let now = chrono::Utc::now();
+        let mut open: Vec<String> = store
+            .tasks(now, tz)
+            .into_iter()
+            .filter(|t| !t.task.as_ref().unwrap().is_done())
+            .map(|t| t.title)
+            .collect();
+        open.sort();
+        assert_eq!(open, ["Post the letter"]);
     }
 
     async fn scenario(def: AccountDef, client: CalDavClient, cal_url: Url) {

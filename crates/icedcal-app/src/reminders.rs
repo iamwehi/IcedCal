@@ -3,6 +3,10 @@
 //! A [`Reminder`] is one VALARM in the terms a person picks: "15 minutes before" for a
 //! timed event, "the day before at 09:00" for an all-day one. Alarms that do not fit
 //! (from other apps: emails, fixed times, after the end, …) are kept as they are.
+//!
+//! An event's reminders count from its start, a task's from when it is due
+//! (`RELATED=END`: RFC 5545 lets a trigger count from the start only when there is one,
+//! and most tasks have just a due date). The `edge` arguments say which.
 
 use chrono_tz::Tz;
 use icedcal_core::{Action, Alarm, IcalDuration, Related, Trigger};
@@ -70,15 +74,18 @@ impl Reminder {
         Reminder::Before { amount: n, unit: Unit::Minutes }
     }
 
-    /// Read an alarm, for an all-day event or a timed one.
-    pub fn from_alarm(alarm: &Alarm, all_day: bool) -> Self {
+    /// Read an alarm, for an all-day item or a timed one, counting from `edge`.
+    pub fn from_alarm(alarm: &Alarm, all_day: bool, edge: Related) -> Self {
         let kept = || Reminder::Kept(alarm.clone());
         if !matches!(alarm.action(), Action::Display | Action::Audio) {
             return kept();
         }
-        let Some(Trigger::Relative { offset, related: Related::Start }) = alarm.trigger() else {
+        let Some(Trigger::Relative { offset, related }) = alarm.trigger() else {
             return kept();
         };
+        if related != edge {
+            return kept();
+        }
         let o = offset.approx().num_seconds();
         if all_day {
             let days = -o.div_euclid(DAY);
@@ -102,7 +109,7 @@ impl Reminder {
         }
     }
 
-    pub fn trigger(&self) -> Option<Trigger> {
+    pub fn trigger(&self, edge: Related) -> Option<Trigger> {
         let offset = match self {
             Reminder::Before { amount, unit } => {
                 let n = *amount;
@@ -118,18 +125,18 @@ impl Reminder {
             Reminder::DayAt { days, minutes } => signed(-(*days as i64) * DAY + *minutes as i64 * 60),
             Reminder::Kept(a) => return a.trigger(),
         };
-        Some(Trigger::from_start(offset))
+        Some(Trigger::Relative { offset, related: edge })
     }
 
     /// The alarm to save. An unchanged reminder gives back `original` untouched; a
     /// changed one keeps the rest of it (action, repeats, other apps' properties).
-    pub fn to_alarm(&self, original: Option<&Alarm>, all_day: bool) -> Alarm {
+    pub fn to_alarm(&self, original: Option<&Alarm>, all_day: bool, edge: Related) -> Alarm {
         if let Reminder::Kept(a) = self {
             return a.clone();
         }
-        let trigger = self.trigger().expect("not kept");
+        let trigger = self.trigger(edge).expect("not kept");
         match original {
-            Some(o) if Reminder::from_alarm(o, all_day) == *self => o.clone(),
+            Some(o) if Reminder::from_alarm(o, all_day, edge) == *self => o.clone(),
             Some(o) => {
                 let mut a = o.clone();
                 a.set_trigger(trigger);
@@ -156,8 +163,9 @@ impl Reminder {
         }
     }
 
-    pub fn describe(&self, h24: bool, tz: Tz) -> String {
+    pub fn describe(&self, h24: bool, tz: Tz, edge: Related) -> String {
         match self {
+            Reminder::Before { amount: 0, .. } if edge == Related::End => "When it is due".into(),
             Reminder::Before { amount: 0, .. } => "At the start".into(),
             Reminder::Before { amount, unit } => format!("{amount} {} before", unit.word(*amount)),
             Reminder::DayAt { days, minutes } => {
@@ -220,7 +228,7 @@ pub fn describe_alarm(a: &Alarm, h24: bool, tz: Tz) -> String {
         Some(Trigger::Relative { offset, related }) => {
             let edge = match related {
                 Related::Start => "the start",
-                Related::End => "the end",
+                Related::End => "the end or due time",
             };
             if offset.is_zero() {
                 format!("at {edge}")
@@ -351,12 +359,12 @@ mod tests {
         ];
         for (trigger, all_day, want) in cases {
             let a = alarm(trigger);
-            let r = Reminder::from_alarm(&a, all_day);
+            let r = Reminder::from_alarm(&a, all_day, Related::Start);
             assert_eq!(r, want, "{trigger}");
             // Unchanged, the alarm comes back as it was.
-            assert_eq!(r.to_alarm(Some(&a), all_day), a);
+            assert_eq!(r.to_alarm(Some(&a), all_day, Related::Start), a);
             // A new one with the same trigger reads the same.
-            assert_eq!(Reminder::from_alarm(&r.to_alarm(None, all_day), all_day), want, "{trigger}");
+            assert_eq!(Reminder::from_alarm(&r.to_alarm(None, all_day, Related::Start), all_day, Related::Start), want, "{trigger}");
         }
         for (trigger, all_day) in [
             ("TRIGGER:PT5M", false),
@@ -365,23 +373,37 @@ mod tests {
             ("TRIGGER:P1DT1H", true),
             ("TRIGGER:-PT90S", false),
         ] {
-            assert!(matches!(Reminder::from_alarm(&alarm(trigger), all_day), Reminder::Kept(_)), "{trigger}");
+            assert!(matches!(Reminder::from_alarm(&alarm(trigger), all_day, Related::Start), Reminder::Kept(_)), "{trigger}");
         }
         // A changed reminder keeps the rest of the alarm.
         let a = alarm("TRIGGER:-PT15M");
-        let changed = Reminder::minutes_before(30).to_alarm(Some(&a), false);
+        let changed = Reminder::minutes_before(30).to_alarm(Some(&a), false, Related::Start);
         assert_eq!(changed.component().text("X-OTHER").as_deref(), Some("keep"));
-        assert_eq!(Reminder::from_alarm(&changed, false), Reminder::minutes_before(30));
+        assert_eq!(Reminder::from_alarm(&changed, false, Related::Start), Reminder::minutes_before(30));
+    }
+
+    /// A task's reminders count from when it is due.
+    #[test]
+    fn task_reminders_count_from_the_due_time() {
+        let a = alarm("TRIGGER;RELATED=END:-PT15M");
+        assert_eq!(Reminder::from_alarm(&a, false, Related::End), Reminder::minutes_before(15));
+        assert!(matches!(Reminder::from_alarm(&a, false, Related::Start), Reminder::Kept(_)));
+        let made = Reminder::DayAt { days: 1, minutes: 540 }.to_alarm(None, true, Related::End);
+        assert_eq!(
+            made.trigger(),
+            Some(Trigger::Relative { offset: IcalDuration::parse("-PT15H").unwrap(), related: Related::End })
+        );
+        assert_eq!(Reminder::minutes_before(0).describe(true, Tz::UTC, Related::End), "When it is due");
     }
 
     #[test]
     fn words() {
         let tz = Tz::UTC;
-        assert_eq!(Reminder::minutes_before(1).describe(true, tz), "1 minute before");
-        assert_eq!(Reminder::minutes_before(0).describe(true, tz), "At the start");
-        assert_eq!(Reminder::DayAt { days: 1, minutes: 540 }.describe(false, tz), "The day before at 9:00 am");
-        assert_eq!(Reminder::DayAt { days: 14, minutes: 0 }.describe(true, tz), "2 weeks before at 00:00");
-        assert_eq!(describe_alarm(&alarm("TRIGGER;RELATED=END:PT1H30M"), true, tz), "1 hour 30 minutes after the end");
+        assert_eq!(Reminder::minutes_before(1).describe(true, tz, Related::Start), "1 minute before");
+        assert_eq!(Reminder::minutes_before(0).describe(true, tz, Related::Start), "At the start");
+        assert_eq!(Reminder::DayAt { days: 1, minutes: 540 }.describe(false, tz, Related::Start), "The day before at 9:00 am");
+        assert_eq!(Reminder::DayAt { days: 14, minutes: 0 }.describe(true, tz, Related::Start), "2 weeks before at 00:00");
+        assert_eq!(describe_alarm(&alarm("TRIGGER;RELATED=END:PT1H30M"), true, tz), "1 hour 30 minutes after the end or due time");
         assert_eq!(
             describe_alarm(&alarm("TRIGGER;VALUE=DATE-TIME:20261212T080000Z"), true, tz),
             "At Sat 12 Dec 2026 08:00"

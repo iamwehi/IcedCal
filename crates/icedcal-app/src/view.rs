@@ -33,7 +33,7 @@ fn toolbar_right_width() -> f32 {
     let seg = SEG_W.iter().sum::<f32>() + 2.0 * 2.0 + 2.0 * 2.0 + 2.0;
     let stepper = |v: f32| 3.0 + 24.0 + 2.0 + v + 2.0 + 24.0 + 3.0 + 2.0;
     let zoom = stepper(DAYS_W) + 8.0 + stepper(HOURS_W);
-    seg + zoom + 2.0 * 32.0 + new_event_width() + 5.0 * 8.0
+    seg + zoom + 3.0 * 32.0 + new_event_width() + 6.0 * 8.0
 }
 
 impl App {
@@ -44,6 +44,9 @@ impl App {
             main = main.push(self.sidebar(p));
         }
         main = main.push(self.grid(p));
+        if self.tasks_open {
+            main = main.push(self.tasks_panel(p));
+        }
         let base = column![self.toolbar(p), main]
             .width(Length::Fill)
             .height(Length::Fill);
@@ -207,6 +210,13 @@ impl App {
             search,
             seg,
             zoom,
+            widgets::icon_button(
+                p,
+                "list-checks",
+                if self.tasks_open { "Hide tasks" } else { "Show tasks" },
+                Some(Message::ToggleTasks),
+                self.tasks_open
+            ),
             widgets::icon_button(
                 p,
                 "keyboard",
@@ -444,7 +454,10 @@ impl App {
             let words: Vec<String> = inst
                 .alarms
                 .iter()
-                .map(|a| crate::reminders::Reminder::from_alarm(a, inst.all_day).describe(self.h24, self.tz))
+                .map(|a| {
+                    let edge = icedcal_core::Related::Start;
+                    crate::reminders::Reminder::from_alarm(a, inst.all_day, edge).describe(self.h24, self.tz, edge)
+                })
                 .collect();
             let s = words.join(", ");
             lines += (text_width(&s, ts::BODY) / (POP_W - 58.0)).ceil().max(1.0) * 20.0 + 8.0;
@@ -510,7 +523,7 @@ impl App {
         let width = 380.0;
         let mut col = Column::new();
         if self.results.is_empty() {
-            col = col.push(container(styled("No events match.", ts::BODY)).padding(8));
+            col = col.push(container(styled("Nothing matches.", ts::BODY)).padding(8));
         }
         for (i, hit) in self.results.iter().enumerate() {
             let title = if hit.instance.title.trim().is_empty() {
@@ -553,16 +566,25 @@ impl App {
             .as_ref()
             .expect("scope dialog without a question");
         let del = matches!(ask.action, ScopeAction::Delete);
-        let heading = match ask.action {
-            ScopeAction::Delete => "Delete repeating event",
-            ScopeAction::Move(_) => "Move repeating event",
-            ScopeAction::Edit { .. } => "Change repeating event",
+        let task = ask.instance.task.is_some();
+        let heading = match (&ask.action, task) {
+            (ScopeAction::Delete, false) => "Delete repeating event",
+            (ScopeAction::Move(_), false) => "Move repeating event",
+            (ScopeAction::Edit { .. }, false) => "Change repeating event",
+            (ScopeAction::Delete, true) => "Delete repeating task",
+            (ScopeAction::Move(_), true) => "Move repeating task",
+            (ScopeAction::Edit { .. }, true) => "Change repeating task",
+        };
+        let labels = if task {
+            ["This one", "This and following ones", "All of them"]
+        } else {
+            ["This event", "This and following events", "All events"]
         };
         let mut opts = Column::new().spacing(2);
         for (scope, label) in [
-            (EditScope::ThisOccurrence, "This event"),
-            (EditScope::ThisAndFollowing, "This and following events"),
-            (EditScope::AllOccurrences, "All events"),
+            (EditScope::ThisOccurrence, labels[0]),
+            (EditScope::ThisAndFollowing, labels[1]),
+            (EditScope::AllOccurrences, labels[2]),
         ] {
             if scope == EditScope::ThisOccurrence && !ask.allow_this {
                 continue;
@@ -649,6 +671,8 @@ impl App {
                 "Events",
                 &[
                     ("N", "New event"),
+                    ("Shift N", "New task"),
+                    ("Shift T", "Show or hide tasks"),
                     ("Enter", "Edit the selected event"),
                     ("Delete", "Delete the selected event"),
                     ("Ctrl Z", "Undo"),
