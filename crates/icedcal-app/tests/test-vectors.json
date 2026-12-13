@@ -1,0 +1,1123 @@
+{
+ "about": "Expected results from the reference implementation (components/src/recur.js, layout.js, dates.js). Times are local wall-clock, yyyy-mm-ddThh:mm. Weekday 0 is Monday. Ranges are half-open [from, to). Port the logic, then check your port against these.",
+ "expansion": [
+  {
+   "name": "one-time event inside the range",
+   "event": {
+    "start": "2026-12-10T10:00",
+    "end": "2026-12-10T11:00",
+    "allDay": false,
+    "rrule": null,
+    "exdates": [],
+    "overrides": {}
+   },
+   "range": {
+    "from": "2026-12-07",
+    "to": "2026-12-14"
+   },
+   "summary": "Does not repeat",
+   "expect": [
+    {
+     "key": "2026-12-10",
+     "start": "2026-12-10T10:00",
+     "end": "2026-12-10T11:00",
+     "title": "t"
+    }
+   ]
+  },
+  {
+   "name": "one-time event outside the range",
+   "event": {
+    "start": "2026-12-20T10:00",
+    "end": "2026-12-20T11:00",
+    "allDay": false,
+    "rrule": null,
+    "exdates": [],
+    "overrides": {}
+   },
+   "range": {
+    "from": "2026-12-07",
+    "to": "2026-12-14"
+   },
+   "summary": "Does not repeat",
+   "expect": []
+  },
+  {
+   "name": "daily",
+   "event": {
+    "start": "2026-12-01T08:00",
+    "end": "2026-12-01T08:30",
+    "allDay": false,
+    "rrule": {
+     "freq": "daily",
+     "interval": 1,
+     "count": null,
+     "until": null
+    },
+    "exdates": [],
+    "overrides": {}
+   },
+   "range": {
+    "from": "2026-12-07",
+    "to": "2026-12-10"
+   },
+   "summary": "Every day",
+   "expect": [
+    {
+     "key": "2026-12-07",
+     "start": "2026-12-07T08:00",
+     "end": "2026-12-07T08:30",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-08",
+     "start": "2026-12-08T08:00",
+     "end": "2026-12-08T08:30",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-09",
+     "start": "2026-12-09T08:00",
+     "end": "2026-12-09T08:30",
+     "title": "t"
+    }
+   ]
+  },
+  {
+   "name": "every 3 days",
+   "event": {
+    "start": "2026-12-01T08:00",
+    "end": "2026-12-01T08:30",
+    "allDay": false,
+    "rrule": {
+     "freq": "daily",
+     "interval": 3,
+     "count": null,
+     "until": null
+    },
+    "exdates": [],
+    "overrides": {}
+   },
+   "range": {
+    "from": "2026-12-01",
+    "to": "2026-12-15"
+   },
+   "summary": "Every 3 days",
+   "expect": [
+    {
+     "key": "2026-12-01",
+     "start": "2026-12-01T08:00",
+     "end": "2026-12-01T08:30",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-04",
+     "start": "2026-12-04T08:00",
+     "end": "2026-12-04T08:30",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-07",
+     "start": "2026-12-07T08:00",
+     "end": "2026-12-07T08:30",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-10",
+     "start": "2026-12-10T08:00",
+     "end": "2026-12-10T08:30",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-13",
+     "start": "2026-12-13T08:00",
+     "end": "2026-12-13T08:30",
+     "title": "t"
+    }
+   ]
+  },
+  {
+   "name": "every weekday",
+   "event": {
+    "start": "2026-10-12T09:30",
+    "end": "2026-10-12T09:45",
+    "allDay": false,
+    "rrule": {
+     "freq": "weekly",
+     "interval": 1,
+     "count": null,
+     "until": null,
+     "byDay": [
+      0,
+      1,
+      2,
+      3,
+      4
+     ]
+    },
+    "exdates": [],
+    "overrides": {}
+   },
+   "range": {
+    "from": "2026-12-07",
+    "to": "2026-12-14"
+   },
+   "summary": "Every weekday",
+   "expect": [
+    {
+     "key": "2026-12-07",
+     "start": "2026-12-07T09:30",
+     "end": "2026-12-07T09:45",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-08",
+     "start": "2026-12-08T09:30",
+     "end": "2026-12-08T09:45",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-09",
+     "start": "2026-12-09T09:30",
+     "end": "2026-12-09T09:45",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-10",
+     "start": "2026-12-10T09:30",
+     "end": "2026-12-10T09:45",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-11",
+     "start": "2026-12-11T09:30",
+     "end": "2026-12-11T09:45",
+     "title": "t"
+    }
+   ]
+  },
+  {
+   "name": "every 2 weeks on Tue and Thu, start mid-week",
+   "event": {
+    "start": "2026-12-03T18:30",
+    "end": "2026-12-03T19:45",
+    "allDay": false,
+    "rrule": {
+     "freq": "weekly",
+     "interval": 2,
+     "count": null,
+     "until": null,
+     "byDay": [
+      1,
+      3
+     ]
+    },
+    "exdates": [],
+    "overrides": {}
+   },
+   "range": {
+    "from": "2026-12-01",
+    "to": "2027-01-01"
+   },
+   "summary": "Every 2 weeks on Tue, Thu",
+   "expect": [
+    {
+     "key": "2026-12-03",
+     "start": "2026-12-03T18:30",
+     "end": "2026-12-03T19:45",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-15",
+     "start": "2026-12-15T18:30",
+     "end": "2026-12-15T19:45",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-17",
+     "start": "2026-12-17T18:30",
+     "end": "2026-12-17T19:45",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-29",
+     "start": "2026-12-29T18:30",
+     "end": "2026-12-29T19:45",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-31",
+     "start": "2026-12-31T18:30",
+     "end": "2026-12-31T19:45",
+     "title": "t"
+    }
+   ]
+  },
+  {
+   "name": "weekly with count 5",
+   "event": {
+    "start": "2026-12-05T08:00",
+    "end": "2026-12-05T09:30",
+    "allDay": false,
+    "rrule": {
+     "freq": "weekly",
+     "interval": 1,
+     "count": 5,
+     "until": null,
+     "byDay": [
+      5
+     ]
+    },
+    "exdates": [],
+    "overrides": {}
+   },
+   "range": {
+    "from": "2026-12-01",
+    "to": "2027-03-01"
+   },
+   "summary": "Every week on Saturday, 5 times",
+   "expect": [
+    {
+     "key": "2026-12-05",
+     "start": "2026-12-05T08:00",
+     "end": "2026-12-05T09:30",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-12",
+     "start": "2026-12-12T08:00",
+     "end": "2026-12-12T09:30",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-19",
+     "start": "2026-12-19T08:00",
+     "end": "2026-12-19T09:30",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-26",
+     "start": "2026-12-26T08:00",
+     "end": "2026-12-26T09:30",
+     "title": "t"
+    },
+    {
+     "key": "2027-01-02",
+     "start": "2027-01-02T08:00",
+     "end": "2027-01-02T09:30",
+     "title": "t"
+    }
+   ]
+  },
+  {
+   "name": "weekly until a date (inclusive)",
+   "event": {
+    "start": "2026-12-06T17:00",
+    "end": "2026-12-06T17:45",
+    "allDay": false,
+    "rrule": {
+     "freq": "weekly",
+     "interval": 1,
+     "count": null,
+     "until": "2026-12-27",
+     "byDay": [
+      6
+     ]
+    },
+    "exdates": [],
+    "overrides": {}
+   },
+   "range": {
+    "from": "2026-12-01",
+    "to": "2027-03-01"
+   },
+   "summary": "Every week on Sunday, until Sun 27 Dec 2026",
+   "expect": [
+    {
+     "key": "2026-12-06",
+     "start": "2026-12-06T17:00",
+     "end": "2026-12-06T17:45",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-13",
+     "start": "2026-12-13T17:00",
+     "end": "2026-12-13T17:45",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-20",
+     "start": "2026-12-20T17:00",
+     "end": "2026-12-20T17:45",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-27",
+     "start": "2026-12-27T17:00",
+     "end": "2026-12-27T17:45",
+     "title": "t"
+    }
+   ]
+  },
+  {
+   "name": "monthly on day 31 skips short months",
+   "event": {
+    "start": "2026-10-31T12:00",
+    "end": "2026-10-31T13:00",
+    "allDay": false,
+    "rrule": {
+     "freq": "monthly",
+     "interval": 1,
+     "count": null,
+     "until": null,
+     "monthMode": "date"
+    },
+    "exdates": [],
+    "overrides": {}
+   },
+   "range": {
+    "from": "2026-10-01",
+    "to": "2027-06-01"
+   },
+   "summary": "Every month on day 31",
+   "expect": [
+    {
+     "key": "2026-10-31",
+     "start": "2026-10-31T12:00",
+     "end": "2026-10-31T13:00",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-31",
+     "start": "2026-12-31T12:00",
+     "end": "2026-12-31T13:00",
+     "title": "t"
+    },
+    {
+     "key": "2027-01-31",
+     "start": "2027-01-31T12:00",
+     "end": "2027-01-31T13:00",
+     "title": "t"
+    },
+    {
+     "key": "2027-03-31",
+     "start": "2027-03-31T12:00",
+     "end": "2027-03-31T13:00",
+     "title": "t"
+    },
+    {
+     "key": "2027-05-31",
+     "start": "2027-05-31T12:00",
+     "end": "2027-05-31T13:00",
+     "title": "t"
+    }
+   ]
+  },
+  {
+   "name": "monthly on the second Wednesday",
+   "event": {
+    "start": "2026-12-09T19:00",
+    "end": "2026-12-09T20:30",
+    "allDay": false,
+    "rrule": {
+     "freq": "monthly",
+     "interval": 1,
+     "count": null,
+     "until": null,
+     "monthMode": "weekday"
+    },
+    "exdates": [],
+    "overrides": {}
+   },
+   "range": {
+    "from": "2026-12-01",
+    "to": "2027-05-01"
+   },
+   "summary": "Every month on the second Wednesday",
+   "expect": [
+    {
+     "key": "2026-12-09",
+     "start": "2026-12-09T19:00",
+     "end": "2026-12-09T20:30",
+     "title": "t"
+    },
+    {
+     "key": "2027-01-13",
+     "start": "2027-01-13T19:00",
+     "end": "2027-01-13T20:30",
+     "title": "t"
+    },
+    {
+     "key": "2027-02-10",
+     "start": "2027-02-10T19:00",
+     "end": "2027-02-10T20:30",
+     "title": "t"
+    },
+    {
+     "key": "2027-03-10",
+     "start": "2027-03-10T19:00",
+     "end": "2027-03-10T20:30",
+     "title": "t"
+    },
+    {
+     "key": "2027-04-14",
+     "start": "2027-04-14T19:00",
+     "end": "2027-04-14T20:30",
+     "title": "t"
+    }
+   ]
+  },
+  {
+   "name": "monthly on the last Friday (a fifth weekday means last)",
+   "event": {
+    "start": "2026-10-30T15:00",
+    "end": "2026-10-30T16:00",
+    "allDay": false,
+    "rrule": {
+     "freq": "monthly",
+     "interval": 1,
+     "count": null,
+     "until": null,
+     "monthMode": "weekday"
+    },
+    "exdates": [],
+    "overrides": {}
+   },
+   "range": {
+    "from": "2026-10-01",
+    "to": "2027-03-01"
+   },
+   "summary": "Every month on the last Friday",
+   "expect": [
+    {
+     "key": "2026-10-30",
+     "start": "2026-10-30T15:00",
+     "end": "2026-10-30T16:00",
+     "title": "t"
+    },
+    {
+     "key": "2026-11-27",
+     "start": "2026-11-27T15:00",
+     "end": "2026-11-27T16:00",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-25",
+     "start": "2026-12-25T15:00",
+     "end": "2026-12-25T16:00",
+     "title": "t"
+    },
+    {
+     "key": "2027-01-29",
+     "start": "2027-01-29T15:00",
+     "end": "2027-01-29T16:00",
+     "title": "t"
+    },
+    {
+     "key": "2027-02-26",
+     "start": "2027-02-26T15:00",
+     "end": "2027-02-26T16:00",
+     "title": "t"
+    }
+   ]
+  },
+  {
+   "name": "yearly on 29 February skips common years",
+   "event": {
+    "start": "2024-02-29T00:00",
+    "end": "2024-03-01T00:00",
+    "allDay": true,
+    "rrule": {
+     "freq": "yearly",
+     "interval": 1,
+     "count": null,
+     "until": null
+    },
+    "exdates": [],
+    "overrides": {}
+   },
+   "range": {
+    "from": "2024-01-01",
+    "to": "2033-01-01"
+   },
+   "summary": "Every year on 29 February",
+   "expect": [
+    {
+     "key": "2024-02-29",
+     "start": "2024-02-29T00:00",
+     "end": "2024-03-01T00:00",
+     "title": "t"
+    },
+    {
+     "key": "2028-02-29",
+     "start": "2028-02-29T00:00",
+     "end": "2028-03-01T00:00",
+     "title": "t"
+    },
+    {
+     "key": "2032-02-29",
+     "start": "2032-02-29T00:00",
+     "end": "2032-03-01T00:00",
+     "title": "t"
+    }
+   ]
+  },
+  {
+   "name": "all-day, three days long, every 2 weeks",
+   "event": {
+    "start": "2026-12-10T00:00",
+    "end": "2026-12-13T00:00",
+    "allDay": true,
+    "rrule": {
+     "freq": "weekly",
+     "interval": 2,
+     "count": null,
+     "until": null,
+     "byDay": [
+      3
+     ]
+    },
+    "exdates": [],
+    "overrides": {}
+   },
+   "range": {
+    "from": "2026-12-01",
+    "to": "2027-01-20"
+   },
+   "summary": "Every 2 weeks on Thursday",
+   "expect": [
+    {
+     "key": "2026-12-10",
+     "start": "2026-12-10T00:00",
+     "end": "2026-12-13T00:00",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-24",
+     "start": "2026-12-24T00:00",
+     "end": "2026-12-27T00:00",
+     "title": "t"
+    },
+    {
+     "key": "2027-01-07",
+     "start": "2027-01-07T00:00",
+     "end": "2027-01-10T00:00",
+     "title": "t"
+    }
+   ]
+  },
+  {
+   "name": "crosses midnight; an occurrence that starts before the range still counts",
+   "event": {
+    "start": "2026-12-04T22:00",
+    "end": "2026-12-05T01:00",
+    "allDay": false,
+    "rrule": {
+     "freq": "weekly",
+     "interval": 1,
+     "count": null,
+     "until": null,
+     "byDay": [
+      4
+     ]
+    },
+    "exdates": [],
+    "overrides": {}
+   },
+   "range": {
+    "from": "2026-12-12",
+    "to": "2026-12-20"
+   },
+   "summary": "Every week on Friday",
+   "expect": [
+    {
+     "key": "2026-12-11",
+     "start": "2026-12-11T22:00",
+     "end": "2026-12-12T01:00",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-18",
+     "start": "2026-12-18T22:00",
+     "end": "2026-12-19T01:00",
+     "title": "t"
+    }
+   ]
+  },
+  {
+   "name": "exclusions are skipped but still use up the count",
+   "event": {
+    "start": "2026-12-07T10:00",
+    "end": "2026-12-07T12:00",
+    "allDay": false,
+    "rrule": {
+     "freq": "daily",
+     "interval": 1,
+     "count": 5,
+     "until": null
+    },
+    "exdates": [
+     "2026-12-08",
+     "2026-12-10"
+    ],
+    "overrides": {}
+   },
+   "range": {
+    "from": "2026-12-01",
+    "to": "2027-01-01"
+   },
+   "summary": "Every day, 5 times",
+   "expect": [
+    {
+     "key": "2026-12-07",
+     "start": "2026-12-07T10:00",
+     "end": "2026-12-07T12:00",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-09",
+     "start": "2026-12-09T10:00",
+     "end": "2026-12-09T12:00",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-11",
+     "start": "2026-12-11T10:00",
+     "end": "2026-12-11T12:00",
+     "title": "t"
+    }
+   ]
+  },
+  {
+   "name": "an override moves one occurrence and renames it",
+   "event": {
+    "start": "2026-12-07T10:00",
+    "end": "2026-12-07T12:00",
+    "allDay": false,
+    "rrule": {
+     "freq": "weekly",
+     "interval": 1,
+     "count": null,
+     "until": null,
+     "byDay": [
+      0,
+      2,
+      4
+     ]
+    },
+    "exdates": [],
+    "overrides": {
+     "2026-12-09": {
+      "start": "2026-12-09T13:00",
+      "end": "2026-12-09T15:00",
+      "title": "moved"
+     }
+    }
+   },
+   "range": {
+    "from": "2026-12-07",
+    "to": "2026-12-14"
+   },
+   "summary": "Every week on Mon, Wed, Fri",
+   "expect": [
+    {
+     "key": "2026-12-07",
+     "start": "2026-12-07T10:00",
+     "end": "2026-12-07T12:00",
+     "title": "t"
+    },
+    {
+     "key": "2026-12-09",
+     "start": "2026-12-09T13:00",
+     "end": "2026-12-09T15:00",
+     "title": "moved"
+    },
+    {
+     "key": "2026-12-11",
+     "start": "2026-12-11T10:00",
+     "end": "2026-12-11T12:00",
+     "title": "t"
+    }
+   ]
+  }
+ ],
+ "scopes": {
+  "series": {
+   "start": "2026-12-07T10:00",
+   "end": "2026-12-07T12:00",
+   "rrule": {
+    "freq": "weekly",
+    "interval": 1,
+    "count": 9,
+    "until": null,
+    "byDay": [
+     0,
+     2,
+     4
+    ]
+   }
+  },
+  "instance": {
+   "key": "2026-12-14",
+   "start": "2026-12-14T10:00"
+  },
+  "patch": {
+   "start": "2026-12-15T13:00",
+   "end": "2026-12-15T15:00"
+  },
+  "note": "The instance of Mon 14 Dec 10:00 is dragged to Tue 15 Dec 13:00. byDay 0 is Monday.",
+  "edit": {
+   "this": [
+    {
+     "start": "2026-12-07T10:00",
+     "end": "2026-12-07T12:00",
+     "rrule": {
+      "freq": "weekly",
+      "interval": 1,
+      "count": 9,
+      "until": null,
+      "byDay": [
+       0,
+       2,
+       4
+      ]
+     },
+     "exdates": [],
+     "overrides": {
+      "2026-12-14": {
+       "start": "2026-12-15T13:00",
+       "end": "2026-12-15T15:00"
+      }
+     },
+     "occurrences": [
+      "2026-12-07T10:00",
+      "2026-12-09T10:00",
+      "2026-12-11T10:00",
+      "2026-12-15T13:00",
+      "2026-12-16T10:00",
+      "2026-12-18T10:00",
+      "2026-12-21T10:00",
+      "2026-12-23T10:00",
+      "2026-12-25T10:00"
+     ]
+    }
+   ],
+   "following": [
+    {
+     "start": "2026-12-07T10:00",
+     "end": "2026-12-07T12:00",
+     "rrule": {
+      "freq": "weekly",
+      "interval": 1,
+      "count": null,
+      "until": "2026-12-13",
+      "byDay": [
+       0,
+       2,
+       4
+      ]
+     },
+     "exdates": [],
+     "overrides": {},
+     "occurrences": [
+      "2026-12-07T10:00",
+      "2026-12-09T10:00",
+      "2026-12-11T10:00"
+     ]
+    },
+    {
+     "start": "2026-12-15T13:00",
+     "end": "2026-12-15T15:00",
+     "rrule": {
+      "freq": "weekly",
+      "interval": 1,
+      "count": 6,
+      "until": null,
+      "byDay": [
+       1,
+       3,
+       5
+      ]
+     },
+     "exdates": [],
+     "overrides": {},
+     "occurrences": [
+      "2026-12-15T13:00",
+      "2026-12-17T13:00",
+      "2026-12-19T13:00",
+      "2026-12-22T13:00",
+      "2026-12-24T13:00",
+      "2026-12-26T13:00"
+     ]
+    }
+   ],
+   "all": [
+    {
+     "start": "2026-12-08T13:00",
+     "end": "2026-12-08T15:00",
+     "rrule": {
+      "freq": "weekly",
+      "interval": 1,
+      "count": 9,
+      "until": null,
+      "byDay": [
+       1,
+       3,
+       5
+      ]
+     },
+     "exdates": [],
+     "overrides": {},
+     "occurrences": [
+      "2026-12-08T13:00",
+      "2026-12-10T13:00",
+      "2026-12-12T13:00",
+      "2026-12-15T13:00",
+      "2026-12-17T13:00",
+      "2026-12-19T13:00",
+      "2026-12-22T13:00",
+      "2026-12-24T13:00",
+      "2026-12-26T13:00"
+     ]
+    }
+   ]
+  },
+  "delete": {
+   "this": [
+    {
+     "start": "2026-12-07T10:00",
+     "end": "2026-12-07T12:00",
+     "rrule": {
+      "freq": "weekly",
+      "interval": 1,
+      "count": 9,
+      "until": null,
+      "byDay": [
+       0,
+       2,
+       4
+      ]
+     },
+     "exdates": [
+      "2026-12-14"
+     ],
+     "overrides": {},
+     "occurrences": [
+      "2026-12-07T10:00",
+      "2026-12-09T10:00",
+      "2026-12-11T10:00",
+      "2026-12-16T10:00",
+      "2026-12-18T10:00",
+      "2026-12-21T10:00",
+      "2026-12-23T10:00",
+      "2026-12-25T10:00"
+     ]
+    }
+   ],
+   "following": [
+    {
+     "start": "2026-12-07T10:00",
+     "end": "2026-12-07T12:00",
+     "rrule": {
+      "freq": "weekly",
+      "interval": 1,
+      "count": null,
+      "until": "2026-12-13",
+      "byDay": [
+       0,
+       2,
+       4
+      ]
+     },
+     "exdates": [],
+     "overrides": {},
+     "occurrences": [
+      "2026-12-07T10:00",
+      "2026-12-09T10:00",
+      "2026-12-11T10:00"
+     ]
+    }
+   ],
+   "all": []
+  }
+ },
+ "layoutColumn": {
+  "note": "Minutes from midnight. minLen 20 is the 16px minimum at 48px per hour. Results are fractions of the column width.",
+  "items": [
+   {
+    "id": "a",
+    "s": 540,
+    "e": 660
+   },
+   {
+    "id": "b",
+    "s": 600,
+    "e": 720
+   },
+   {
+    "id": "c",
+    "s": 630,
+    "e": 690
+   },
+   {
+    "id": "d",
+    "s": 720,
+    "e": 780
+   },
+   {
+    "id": "e",
+    "s": 840,
+    "e": 900
+   },
+   {
+    "id": "f",
+    "s": 870,
+    "e": 915
+   },
+   {
+    "id": "g",
+    "s": 570,
+    "e": 585
+   }
+  ],
+  "minLen": 20,
+  "expect": {
+   "a": {
+    "left": 0,
+    "width": 0.3333333333333333
+   },
+   "g": {
+    "left": 0.3333333333333333,
+    "width": 0.6666666666666666
+   },
+   "b": {
+    "left": 0.3333333333333333,
+    "width": 0.3333333333333333
+   },
+   "c": {
+    "left": 0.6666666666666666,
+    "width": 0.3333333333333333
+   },
+   "d": {
+    "left": 0,
+    "width": 1
+   },
+   "e": {
+    "left": 0,
+    "width": 0.5
+   },
+   "f": {
+    "left": 0.5,
+    "width": 0.5
+   }
+  }
+ },
+ "packLanes": {
+  "note": "Inclusive column indices, packed in the order given.",
+  "items": [
+   {
+    "id": "a",
+    "c0": 0,
+    "c1": 2
+   },
+   {
+    "id": "b",
+    "c0": 1,
+    "c1": 1
+   },
+   {
+    "id": "c",
+    "c0": 3,
+    "c1": 6
+   },
+   {
+    "id": "d",
+    "c0": 2,
+    "c1": 4
+   },
+   {
+    "id": "e",
+    "c0": 5,
+    "c1": 5
+   }
+  ],
+  "expect": {
+   "lane": {
+    "a": 0,
+    "b": 1,
+    "c": 0,
+    "d": 1,
+    "e": 1
+   },
+   "count": 2
+  }
+ },
+ "isoWeek": [
+  {
+   "date": "2026-12-10",
+   "week": 50
+  },
+  {
+   "date": "2026-12-28",
+   "week": 53
+  },
+  {
+   "date": "2027-01-01",
+   "week": 53
+  },
+  {
+   "date": "2027-01-04",
+   "week": 1
+  },
+  {
+   "date": "2024-12-30",
+   "week": 1
+  },
+  {
+   "date": "2021-01-03",
+   "week": 53
+  }
+ ],
+ "parseTime": [
+  {
+   "text": "9",
+   "minutes": 540
+  },
+  {
+   "text": "930",
+   "minutes": 570
+  },
+  {
+   "text": "9:30",
+   "minutes": 570
+  },
+  {
+   "text": "21.15",
+   "minutes": 1275
+  },
+  {
+   "text": "9pm",
+   "minutes": 1260
+  },
+  {
+   "text": "12am",
+   "minutes": 0
+  },
+  {
+   "text": "12:30 pm",
+   "minutes": 750
+  },
+  {
+   "text": "24:00",
+   "minutes": null
+  },
+  {
+   "text": "9:75",
+   "minutes": null
+  },
+  {
+   "text": "noon",
+   "minutes": null
+  }
+ ]
+}

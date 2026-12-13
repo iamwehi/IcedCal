@@ -1,0 +1,1001 @@
+//! The window's state and how it changes.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use chrono::{NaiveDate, NaiveDateTime, Utc};
+use chrono_tz::Tz;
+use icedcal_core::{CalendarObject, EditScope};
+use iced::keyboard::{self, Key, key::Named};
+use iced::widget::operation;
+use iced::{Event, Rectangle, Size, Subscription, Task, event, time, window};
+
+use crate::dates::{add_days, add_months, at_minutes, first_of_month, fmt_when, minutes_of, start_of_day, start_of_week};
+use crate::editor::{self, Editor, EditorMsg, Outcome, RuleState};
+use crate::rules::Rule;
+use crate::settings::{Settings, View};
+use crate::store::{Change, Entry, Instance, InstanceId, Store, WHOLE, local_of, new_object};
+use crate::theme::{Palette, ThemeId, size};
+use crate::timegrid::{self, GridMsg, Ghost, TimeGrid};
+
+pub const MAX_DAYS: usize = 28;
+pub const HOUR_MAX: f32 = size::HOUR_H_MAX;
+pub const SEARCH_ID: &str = "search";
+const UNDO_STEPS: usize = 50;
+const TOAST_FOR: Duration = Duration::from_secs(6);
+
+pub struct Toast {
+    pub message: String,
+    pub since: Instant,
+}
+
+/// A change to a repeating event, waiting for "which part of the series?".
+pub struct ScopeAsk {
+    pub action: ScopeAction,
+    pub instance: Instance,
+    pub allow_this: bool,
+    pub choice: EditScope,
+}
+
+pub enum ScopeAction {
+    Edit { change: Change, calendar: String },
+    Move(Change),
+    Delete,
+}
+
+pub struct SearchHit {
+    pub instance: Instance,
+    pub when: String,
+}
+
+pub struct App {
+    pub store: Store,
+    pub tz: Tz,
+    data_dir: Option<PathBuf>,
+    saved: Settings,
+    pub theme: ThemeId,
+    pub h24: bool,
+    pub week_start: usize,
+    pub now: NaiveDateTime,
+
+    pub view: View,
+    pub n: usize,
+    pub start: NaiveDate,
+    pub month: NaiveDate,
+    pub mini: NaiveDate,
+    pub hour_h: f32,
+    pub scroll: f32,
+    pub sidebar: bool,
+    pub window: Size,
+
+    /// The days the time grid shows, kept here so the canvas can borrow them.
+    pub visible_days: Vec<NaiveDate>,
+    pub instances: Vec<Instance>,
+    pub lanes: usize,
+    pub selected: Option<(InstanceId, Option<Rectangle>)>,
+    pub editor: Option<Editor>,
+    pub scope: Option<ScopeAsk>,
+    pub shortcuts: bool,
+    pub toast: Option<Toast>,
+    pub search: String,
+    pub results: Vec<SearchHit>,
+    history: Vec<Vec<Entry>>,
+    /// Bumped on every change so the grids redraw their cached layer.
+    pub rev: u64,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Tick,
+    Resized(Size),
+    Key { key: Key, modifiers: keyboard::Modifiers, captured: bool },
+    ToggleSidebar,
+    Today,
+    Step(i32),
+    PickView(ViewPick),
+    Days(i32),
+    Hours(bool),
+    Search(String),
+    SearchPick(usize),
+    Shortcuts(bool),
+    NewEvent,
+    Grid(GridMsg),
+    MiniMonth(i32),
+    MiniPick(NaiveDate),
+    ToggleCalendar(String),
+    Theme(ThemeId),
+    EditSelected,
+    DeleteSelected,
+    DuplicateSelected,
+    CloseSelection,
+    Editor(EditorMsg),
+    ScopeChoice(EditScope),
+    ScopeApply,
+    ScopeCancel,
+    Undo,
+    DismissToast,
+    SnapshotSteps,
+    SnapshotTaken(window::Screenshot),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewPick {
+    Day,
+    Week,
+    Month,
+}
+
+/// Hour heights are multiples of 4 so every grid line lands on a whole pixel; the
+/// floor (24 hours exactly filling the view) is the one exception.
+pub fn snap_hour(v: f32, min: f32) -> f32 {
+    if v <= min {
+        min
+    } else {
+        ((v / 4.0).round() * 4.0).clamp((min / 4.0).ceil() * 4.0, HOUR_MAX)
+    }
+}
+
+/// How far Previous and Next travel: the run itself up to a week, whole weeks beyond.
+fn step_days(n: usize) -> i64 {
+    if n < 7 { n as i64 } else { 7 * (n as i64 / 7) }
+}
+
+impl App {
+    pub fn new(store: Store, data_dir: Option<PathBuf>, settings: Settings, tz: Tz) -> (Self, Task<Message>) {
+        let now = Utc::now().with_timezone(&tz).naive_local();
+        let n = (settings.days as usize).clamp(1, MAX_DAYS);
+        let today = now.date();
+        let mut app = App {
+            store,
+            tz,
+            data_dir,
+            saved: settings.clone(),
+            theme: settings.theme,
+            h24: settings.h24,
+            week_start: settings.week_start.min(6),
+            now,
+            view: settings.view,
+            n,
+            start: today,
+            month: first_of_month(today),
+            mini: first_of_month(today),
+            hour_h: snap_hour(settings.hour_height, size::HOUR_H_MIN),
+            scroll: 0.0,
+            sidebar: settings.sidebar,
+            window: Size::new(1440.0, 900.0),
+            visible_days: Vec::new(),
+            instances: Vec::new(),
+            lanes: 1,
+            selected: None,
+            editor: None,
+            scope: None,
+            shortcuts: false,
+            toast: None,
+            search: String::new(),
+            results: Vec::new(),
+            history: Vec::new(),
+            rev: 0,
+        };
+        app.start = app.align_start(today, n);
+        app.refresh();
+        // On first show, 07:00 sits 12px below the header.
+        app.scroll = 7.0 * app.hour_h - 12.0;
+        app.clamp_scroll();
+        (app, crate::snapshot::start())
+    }
+
+    pub fn palette(&self) -> &'static Palette {
+        self.theme.palette()
+    }
+
+    pub fn days(&self) -> Vec<NaiveDate> {
+        (0..self.n).map(|i| add_days(self.start, i as i64)).collect()
+    }
+
+    fn align_start(&self, date: NaiveDate, n: usize) -> NaiveDate {
+        if n >= 7 { start_of_week(date, self.week_start) } else { date }
+    }
+
+    fn today_in_view(&self) -> bool {
+        let t = self.now.date();
+        t >= self.start && t < add_days(self.start, self.n as i64)
+    }
+
+    /// The days the current view covers, `[from, to)`.
+    fn range(&self) -> (NaiveDate, NaiveDate) {
+        match self.view {
+            View::Month => {
+                let g = start_of_week(self.month, self.week_start);
+                (g, add_days(g, 42))
+            }
+            View::Grid => (self.start, add_days(self.start, self.n as i64)),
+        }
+    }
+
+    /// Re-expand what is on screen.
+    fn refresh(&mut self) {
+        let (from, to) = self.range();
+        self.instances = self.store.instances(from, to, self.tz);
+        self.visible_days = self.days();
+        let days = &self.visible_days;
+        self.lanes = TimeGrid::new(days, &self.instances, self.hour_h, 0.0, self.now, self.h24, self.week_start, None, None, self.palette(), 0).lanes();
+        if let Some((id, _)) = &self.selected
+            && !self.instances.iter().any(|i| i.id == *id) {
+                self.selected = None;
+            }
+        let floor = self.hour_floor();
+        if self.hour_h < floor {
+            self.hour_h = floor;
+        }
+        self.clamp_scroll();
+        self.update_search();
+    }
+
+    /// The canvas the grids draw into.
+    pub fn grid_size(&self) -> Size {
+        let w = self.window.width - if self.sidebar { size::SIDEBAR_W } else { 0.0 };
+        Size::new(w.max(100.0), (self.window.height - size::TOOLBAR_H).max(100.0))
+    }
+
+    pub fn grid_origin(&self) -> iced::Point {
+        iced::Point::new(if self.sidebar { size::SIDEBAR_W } else { 0.0 }, size::TOOLBAR_H)
+    }
+
+    fn body_height(&self) -> f32 {
+        self.grid_size().height - timegrid::header_height(self.lanes)
+    }
+
+    /// The smallest hour height: the one at which 24 hours exactly fill the view.
+    pub fn hour_floor(&self) -> f32 {
+        (self.body_height() / 24.0).ceil().clamp(size::HOUR_H_MIN, HOUR_MAX)
+    }
+
+    fn clamp_scroll(&mut self) {
+        let max = (24.0 * self.hour_h - self.body_height()).max(0.0);
+        self.scroll = self.scroll.clamp(0.0, max);
+    }
+
+    /// Change the hour height keeping one moment fixed: the one `anchor` px below the
+    /// header, else the middle of the view.
+    fn set_hour(&mut self, next: f32, anchor: Option<f32>) {
+        let next = snap_hour(next, self.hour_floor());
+        if next == self.hour_h {
+            return;
+        }
+        self.selected = None;
+        let a = anchor.unwrap_or(self.body_height() / 2.0);
+        let t = (self.scroll + a) / self.hour_h;
+        self.hour_h = next;
+        self.scroll = t * next - a;
+        self.clamp_scroll();
+    }
+
+    /// Change the day count, keeping `anchor` at the same fraction of the width.
+    fn set_days(&mut self, count: i64, anchor: Option<(NaiveDate, f32)>) {
+        let count = count.clamp(1, MAX_DAYS as i64) as usize;
+        if count == self.n && self.view == View::Grid {
+            return;
+        }
+        self.selected = None;
+        self.view = View::Grid;
+        let keep = if self.today_in_view() { self.now.date() } else { self.start };
+        let back = |frac: f32| (frac * count as f32).floor() as i64;
+        self.start = if count >= 7 {
+            start_of_week(anchor.map_or(keep, |(d, f)| add_days(d, 3 - back(f))), self.week_start)
+        } else {
+            anchor.map_or(keep, |(d, f)| add_days(d, -back(f)))
+        };
+        self.n = count;
+        self.mini = first_of_month(self.start);
+        self.refresh();
+    }
+
+    fn go_to(&mut self, date: NaiveDate) {
+        self.start = self.align_start(date, self.n);
+        self.month = first_of_month(date);
+        self.mini = first_of_month(date);
+    }
+
+    fn step(&mut self, dir: i32) {
+        self.selected = None;
+        match self.view {
+            View::Month => {
+                self.month = add_months(self.month, dir);
+                self.mini = self.month;
+                self.start = self.align_start(self.month, self.n);
+            }
+            View::Grid => {
+                self.start = add_days(self.start, dir as i64 * step_days(self.n));
+                self.month = first_of_month(self.start);
+                self.mini = self.month;
+            }
+        }
+        self.refresh();
+    }
+
+    fn pick_view(&mut self, v: ViewPick) {
+        self.selected = None;
+        match v {
+            ViewPick::Month => {
+                self.view = View::Month;
+                self.month = first_of_month(if self.today_in_view() { self.now.date() } else { self.start });
+                self.refresh();
+            }
+            ViewPick::Day => self.set_days(1, None),
+            ViewPick::Week => self.set_days(7, None),
+        }
+    }
+
+    fn open_day(&mut self, d: NaiveDate) {
+        self.selected = None;
+        self.view = View::Grid;
+        self.n = 1;
+        self.start = d;
+        self.mini = first_of_month(d);
+        self.refresh();
+    }
+
+    pub fn title(&self) -> String {
+        match self.view {
+            View::Month => crate::dates::fmt_month(self.month),
+            View::Grid => crate::dates::fmt_period(self.start, add_days(self.start, self.n as i64 - 1)),
+        }
+    }
+
+    pub fn week_label(&self) -> Option<String> {
+        (self.view == View::Grid && self.n <= 7).then(|| format!("W{}", crate::dates::iso_week(self.start)))
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.history.is_empty()
+    }
+
+    pub fn modal_open(&self) -> bool {
+        self.editor.is_some() || self.scope.is_some() || self.shortcuts
+    }
+
+    pub fn selected_instance(&self) -> Option<&Instance> {
+        let (id, _) = self.selected.as_ref()?;
+        self.instances.iter().find(|i| i.id == *id)
+    }
+
+    /// The editor's unsaved new event, drawn in the grid behind the dialog.
+    pub fn draft_ghost(&self) -> Option<Ghost> {
+        let e = self.editor.as_ref().filter(|e| e.is_new())?;
+        Some(Ghost { start: e.start, end: e.end, all_day: e.all_day, title: e.title.clone() })
+    }
+
+    /// Where an occurrence is drawn, in window coordinates.
+    pub fn rect_of(&self, id: &InstanceId) -> Option<Rectangle> {
+        let o = self.grid_origin();
+        let size = self.grid_size();
+        if self.view != View::Grid {
+            return None;
+        }
+        let days = self.days();
+        let tg = TimeGrid::new(&days, &self.instances, self.hour_h, self.scroll, self.now, self.h24, self.week_start, None, None, self.palette(), 0);
+        let r = tg.rect_of(size, id)?;
+        Some(Rectangle::new(iced::Point::new(r.x + o.x, r.y + o.y), r.size()))
+    }
+
+    // -- changes to events ------------------------------------------------------------
+
+    fn commit(&mut self, message: &str, f: impl FnOnce(&mut Self) -> Result<(), String>) {
+        let before = self.store.entries.clone();
+        match f(self) {
+            Ok(()) => {
+                self.history.push(before);
+                if self.history.len() > UNDO_STEPS {
+                    self.history.remove(0);
+                }
+                self.toast = Some(Toast { message: message.to_string(), since: Instant::now() });
+            }
+            Err(e) => {
+                self.store.restore(before);
+                self.toast = Some(Toast { message: e, since: Instant::now() });
+            }
+        }
+        self.refresh();
+    }
+
+    fn undo(&mut self) {
+        if let Some(prev) = self.history.pop() {
+            self.store.restore(prev);
+            self.toast = None;
+            self.selected = None;
+            self.refresh();
+        }
+    }
+
+    fn apply_change(&mut self, inst: &Instance, change: Change, scope: EditScope, calendar: Option<&str>) -> Result<(), String> {
+        let tz = self.tz;
+        let entry = self.store.entry(&inst.id.entry).ok_or("The event is no longer there.")?;
+        let obj = entry.obj.clone();
+        let moving_cal = calendar.filter(|c| *c != entry.calendar).map(str::to_string);
+        let rid = inst.rid.as_ref();
+        let err = |e: icedcal_core::EditError| e.to_string();
+
+        // A rule removed from the whole series leaves one event at this occurrence.
+        if inst.recurring && scope == EditScope::AllOccurrences && matches!(change.rule, Some(None)) {
+            let mut item = obj.occurrence_item(rid).map_err(err)?;
+            change.apply_to(&mut item, tz);
+            strip_recurrence(&mut item);
+            item.touch();
+            let mut single = CalendarObject { items: vec![item], ..obj.clone() };
+            single.sync_timezones();
+            self.store.apply(&inst.id.entry, icedcal_core::EditOutcome { updated: Some(single), created: None }, None);
+            if let Some(c) = &moving_cal {
+                self.store.move_to(&inst.id.entry, c);
+            }
+            return Ok(());
+        }
+        // One occurrence moved to another calendar becomes an event of its own there.
+        if inst.recurring && scope == EditScope::ThisOccurrence
+            && let Some(c) = &moving_cal {
+                let mut item = obj.occurrence_item(rid).map_err(err)?;
+                change.apply_to(&mut item, tz);
+                strip_recurrence(&mut item);
+                item.set_uid(&uuid::Uuid::new_v4().to_string());
+                let mut copy = CalendarObject::new(item);
+                copy.sync_timezones();
+                let out = obj.delete(rid, EditScope::ThisOccurrence, tz).map_err(err)?;
+                self.store.apply(&inst.id.entry, out, None);
+                self.store.add(c, copy);
+                return Ok(());
+            }
+        let out = obj.edit(rid, scope, tz, |it| change.apply_to(it, tz)).map_err(err)?;
+        let split = out.created.is_some();
+        self.store.apply(&inst.id.entry, out, moving_cal.as_deref());
+        if let (Some(c), false) = (&moving_cal, split) {
+            self.store.move_to(&inst.id.entry, c);
+        }
+        Ok(())
+    }
+
+    fn delete(&mut self, inst: &Instance, scope: EditScope) -> Result<(), String> {
+        let entry = self.store.entry(&inst.id.entry).ok_or("The event is no longer there.")?;
+        let out = entry.obj.delete(inst.rid.as_ref(), scope, self.tz).map_err(|e| e.to_string())?;
+        self.store.apply(&inst.id.entry, out, None);
+        Ok(())
+    }
+
+    fn duplicate(&mut self, inst: &Instance) -> Result<(), String> {
+        let tz = self.tz;
+        let entry = self.store.entry(&inst.id.entry).ok_or("The event is no longer there.")?;
+        let calendar = entry.calendar.clone();
+        let mut item = entry.obj.occurrence_item(inst.rid.as_ref()).map_err(|e| e.to_string())?;
+        strip_recurrence(&mut item);
+        if !inst.recurring {
+            let shift = chrono::Duration::days(1);
+            Change::times(inst.start + shift, inst.end + shift).apply_to(&mut item, tz);
+        }
+        item.set_uid(&uuid::Uuid::new_v4().to_string());
+        let mut copy = CalendarObject::new(item);
+        copy.sync_timezones();
+        self.store.add(&calendar, copy);
+        Ok(())
+    }
+
+    fn remove(&mut self, inst: Instance) {
+        self.selected = None;
+        self.editor = None;
+        if inst.recurring {
+            self.scope = Some(ScopeAsk { action: ScopeAction::Delete, instance: inst, allow_this: true, choice: EditScope::ThisOccurrence });
+        } else {
+            self.commit("Event deleted", |a| a.delete(&inst, WHOLE));
+        }
+    }
+
+    fn change_time(&mut self, id: &InstanceId, start: NaiveDateTime, end: NaiveDateTime) {
+        self.selected = None;
+        let Some(inst) = self.instances.iter().find(|i| i.id == *id).cloned() else {
+            return;
+        };
+        let change = Change::times(start, end);
+        if inst.recurring {
+            self.scope = Some(ScopeAsk { action: ScopeAction::Move(change), instance: inst, allow_this: true, choice: EditScope::ThisOccurrence });
+        } else {
+            self.commit("Event moved", |a| a.apply_change(&inst, change, WHOLE, None));
+        }
+    }
+
+    // -- the editor -------------------------------------------------------------------
+
+    fn open_new(&mut self, start: NaiveDateTime, end: NaiveDateTime, all_day: bool) -> Task<Message> {
+        self.selected = None;
+        let calendar = self
+            .store
+            .calendars
+            .iter()
+            .find(|c| c.visible)
+            .or(self.store.calendars.first())
+            .map(|c| c.id.clone())
+            .unwrap_or_default();
+        self.editor = Some(Editor::new(None, String::new(), start, end, all_day, RuleState::None, calendar, String::new(), "", self.h24));
+        operation::focus(editor::TITLE_ID)
+    }
+
+    fn new_event(&mut self) -> Task<Message> {
+        let base = if self.view == View::Grid && !self.today_in_view() {
+            at_minutes(self.start, 9 * 60)
+        } else {
+            at_minutes(self.now.date(), (minutes_of(self.now) + 30) / 30 * 30)
+        };
+        self.open_new(base, base + chrono::Duration::hours(1), false)
+    }
+
+    fn edit(&mut self, id: &InstanceId) -> Task<Message> {
+        let Some(inst) = self.instances.iter().find(|i| i.id == *id).cloned() else {
+            return Task::none();
+        };
+        self.selected = None;
+        let rule = self
+            .store
+            .entry(&inst.id.entry)
+            .and_then(|e| e.obj.master())
+            .and_then(|m| {
+                let rr = m.rrule()?;
+                let start = m.start().map(|s| local_of(&s, self.tz).date())?;
+                Some(match Rule::from_rrule(&rr, start, self.tz) {
+                    Some(r) => RuleState::Rule(r),
+                    None => RuleState::Kept(rr.to_string()),
+                })
+            })
+            .unwrap_or(RuleState::None);
+        self.editor = Some(Editor::new(
+            Some(inst.clone()),
+            inst.title.clone(),
+            inst.start,
+            inst.end,
+            inst.all_day,
+            rule,
+            inst.calendar.clone(),
+            inst.location.clone(),
+            &inst.description,
+            self.h24,
+        ));
+        operation::focus(editor::TITLE_ID)
+    }
+
+    fn save_editor(&mut self) {
+        let Some(e) = self.editor.take() else {
+            return;
+        };
+        let description = e.description_text();
+        let Some(target) = e.target.clone() else {
+            let (tz, rule) = (self.tz, e.rule.rule().cloned());
+            let obj = new_object(&e.title, e.start, e.end, e.all_day, &e.location, &description, rule.as_ref(), tz);
+            self.commit("Event added", |a| {
+                a.store.add(&e.calendar, obj);
+                Ok(())
+            });
+            return;
+        };
+        let rule_changed = e.rule_changed();
+        let change = Change {
+            title: Some(e.title.clone()),
+            start: Some(e.start),
+            end: Some(e.end),
+            all_day: Some(e.all_day),
+            location: Some(e.location.clone()),
+            description: Some(description),
+            rule: match (&e.rule, rule_changed) {
+                (_, false) | (RuleState::Kept(_), _) => None,
+                (RuleState::None, true) => Some(None),
+                (RuleState::Rule(r), true) => Some(Some(r.clone())),
+            },
+        };
+        if target.recurring {
+            self.scope = Some(ScopeAsk {
+                action: ScopeAction::Edit { change, calendar: e.calendar.clone() },
+                instance: target,
+                allow_this: !rule_changed,
+                choice: if rule_changed { EditScope::ThisAndFollowing } else { EditScope::ThisOccurrence },
+            });
+        } else {
+            let calendar = e.calendar.clone();
+            self.commit("Event saved", |a| a.apply_change(&target, change, WHOLE, Some(&calendar)));
+        }
+    }
+
+    fn choose_scope(&mut self) {
+        let Some(ask) = self.scope.take() else {
+            return;
+        };
+        let scope = ask.choice;
+        let inst = ask.instance;
+        match ask.action {
+            ScopeAction::Delete => self.commit("Event deleted", |a| a.delete(&inst, scope)),
+            ScopeAction::Move(change) => self.commit("Event moved", |a| a.apply_change(&inst, change, scope, None)),
+            ScopeAction::Edit { change, calendar } => {
+                self.commit("Event saved", |a| a.apply_change(&inst, change, scope, Some(&calendar)))
+            }
+        }
+    }
+
+    // -- search -----------------------------------------------------------------------
+
+    fn update_search(&mut self) {
+        let q = self.search.trim().to_lowercase();
+        self.results.clear();
+        if q.is_empty() {
+            return;
+        }
+        let today = self.now.date();
+        let mut hits = Vec::new();
+        for e in &self.store.entries {
+            let matches = e.obj.items.iter().any(|it| {
+                [it.summary(), it.location(), it.description()]
+                    .into_iter()
+                    .flatten()
+                    .any(|s| s.to_lowercase().contains(&q))
+            });
+            if !matches {
+                continue;
+            }
+            let Some(cal) = self.store.calendar(&e.calendar) else {
+                continue;
+            };
+            let one = Store::in_memory(vec![crate::store::Calendar { visible: true, ..cal.clone() }], vec![e.clone()]);
+            let next = one
+                .instances(today, add_days(today, 400), self.tz)
+                .into_iter()
+                .find(|i| i.end > start_of_day(today) || i.start >= start_of_day(today))
+                .or_else(|| one.instances(add_days(today, -400), today, self.tz).pop());
+            if let Some(i) = next {
+                hits.push(i);
+            }
+        }
+        hits.sort_by_key(|i| i.start);
+        self.results = hits
+            .into_iter()
+            .take(8)
+            .map(|i| SearchHit { when: fmt_when(i.start, i.end, i.all_day, self.h24), instance: i })
+            .collect();
+    }
+
+    fn pick_result(&mut self, idx: usize) {
+        let Some(hit) = self.results.get(idx) else {
+            return;
+        };
+        let inst = hit.instance.clone();
+        self.search.clear();
+        self.results.clear();
+        let day = inst.start.date();
+        if self.view == View::Month {
+            self.month = first_of_month(day);
+        }
+        self.go_to(day);
+        self.refresh();
+        if self.view == View::Grid && !inst.all_day {
+            // Bring the event into view.
+            let top = minutes_of(inst.start) as f32 / 60.0 * self.hour_h;
+            if top < self.scroll || top > self.scroll + self.body_height() - 40.0 {
+                self.scroll = top - 48.0;
+                self.clamp_scroll();
+            }
+        }
+        self.selected = Some((inst.id.clone(), None));
+    }
+
+    // -- settings ---------------------------------------------------------------------
+
+    fn settings(&self) -> Settings {
+        Settings {
+            theme: self.theme,
+            days: self.n as u32,
+            hour_height: self.hour_h,
+            sidebar: self.sidebar,
+            week_start: self.week_start,
+            h24: self.h24,
+            view: self.view,
+        }
+    }
+
+    fn save_settings(&mut self) {
+        let s = self.settings();
+        if s != self.saved {
+            if let Some(dir) = &self.data_dir {
+                s.save(dir);
+            }
+            self.saved = s;
+        }
+    }
+
+    // -- update -----------------------------------------------------------------------
+
+    pub fn update(&mut self, msg: Message) -> Task<Message> {
+        let task = self.handle(msg);
+        self.rev = self.rev.wrapping_add(1);
+        self.save_settings();
+        task
+    }
+
+    fn handle(&mut self, msg: Message) -> Task<Message> {
+        match msg {
+            Message::Tick => {
+                let now = Utc::now().with_timezone(&self.tz).naive_local();
+                let date_changed = now.date() != self.now.date();
+                self.now = now;
+                if self.toast.as_ref().is_some_and(|t| t.since.elapsed() >= TOAST_FOR) {
+                    self.toast = None;
+                }
+                if date_changed {
+                    self.refresh();
+                }
+            }
+            Message::Resized(s) => {
+                self.window = s;
+                self.refresh();
+            }
+            Message::Key { key, modifiers, captured } => return self.on_key(key, modifiers, captured),
+            Message::ToggleSidebar => {
+                self.sidebar = !self.sidebar;
+                self.refresh();
+            }
+            Message::Today => {
+                self.selected = None;
+                let today = self.now.date();
+                self.go_to(today);
+                self.refresh();
+            }
+            Message::Step(dir) => self.step(dir),
+            Message::PickView(v) => self.pick_view(v),
+            Message::Days(d) => {
+                if self.view == View::Grid {
+                    self.set_days(self.n as i64 + d as i64, None);
+                }
+            }
+            Message::Hours(up) => {
+                if self.view == View::Grid {
+                    self.set_hour(if up { self.hour_h * 1.25 } else { self.hour_h / 1.25 }, None);
+                }
+            }
+            Message::Search(s) => {
+                self.search = s;
+                self.update_search();
+            }
+            Message::SearchPick(i) => self.pick_result(i),
+            Message::Shortcuts(open) => self.shortcuts = open,
+            Message::NewEvent => return self.new_event(),
+            Message::Grid(g) => return self.on_grid(g),
+            Message::MiniMonth(d) => self.mini = add_months(self.mini, d),
+            Message::MiniPick(d) => {
+                self.selected = None;
+                if self.view == View::Month {
+                    self.month = first_of_month(d);
+                }
+                self.go_to(d);
+                self.refresh();
+            }
+            Message::ToggleCalendar(id) => {
+                let vis = self.store.calendar(&id).is_some_and(|c| c.visible);
+                self.store.set_visible(&id, !vis);
+                self.refresh();
+            }
+            Message::Theme(t) => self.theme = t,
+            Message::EditSelected => {
+                if let Some((id, _)) = self.selected.clone() {
+                    return self.edit(&id);
+                }
+            }
+            Message::DeleteSelected => {
+                if let Some(inst) = self.selected_instance().cloned() {
+                    self.remove(inst);
+                }
+            }
+            Message::DuplicateSelected => {
+                if let Some(inst) = self.selected_instance().cloned() {
+                    self.selected = None;
+                    let msg = if inst.recurring { "Copied as a one-time event" } else { "Copied to the next day" };
+                    self.commit(msg, |a| a.duplicate(&inst));
+                }
+            }
+            Message::CloseSelection => self.selected = None,
+            Message::Editor(m) => {
+                let Some(e) = self.editor.as_mut() else {
+                    return Task::none();
+                };
+                match e.update(m) {
+                    Outcome::None => {}
+                    Outcome::Save => self.save_editor(),
+                    Outcome::Cancel => self.editor = None,
+                    Outcome::Delete => {
+                        if let Some(inst) = e.target.clone() {
+                            self.remove(inst);
+                        }
+                    }
+                }
+            }
+            Message::ScopeChoice(s) => {
+                if let Some(a) = self.scope.as_mut() {
+                    a.choice = s;
+                }
+            }
+            Message::ScopeApply => self.choose_scope(),
+            Message::ScopeCancel => self.scope = None,
+            Message::Undo => self.undo(),
+            Message::DismissToast => self.toast = None,
+            Message::SnapshotSteps => return crate::snapshot::run_steps(self),
+            Message::SnapshotTaken(shot) => return crate::snapshot::save(shot),
+        }
+        Task::none()
+    }
+
+    fn on_grid(&mut self, g: GridMsg) -> Task<Message> {
+        match g {
+            GridMsg::Select(id, rect) => {
+                self.selected = id.map(|i| (i, rect));
+                if self.selected.is_none() && !self.search.is_empty() {
+                    self.search.clear();
+                    self.results.clear();
+                }
+            }
+            GridMsg::Open(id) => return self.edit(&id),
+            GridMsg::Create { start, end, all_day } => return self.open_new(start, end, all_day),
+            GridMsg::Change { id, start, end } => self.change_time(&id, start, end),
+            GridMsg::Scroll(dy) => {
+                self.scroll += dy;
+                self.clamp_scroll();
+            }
+            GridMsg::ScrollTo(y) => {
+                self.scroll = y;
+                self.clamp_scroll();
+            }
+            GridMsg::HourZoom { dy, anchor } => {
+                let floor = self.hour_floor();
+                let mut next = snap_hour(self.hour_h * (-dy * 0.003).exp(), floor);
+                if next == self.hour_h {
+                    next = snap_hour(self.hour_h + if dy < 0.0 { 4.0 } else { -4.0 }, floor);
+                }
+                self.set_hour(next, Some(anchor));
+            }
+            GridMsg::DayZoom { dir, day, frac } => self.set_days(self.n as i64 + dir as i64, Some((day, frac))),
+            GridMsg::DayClick(d) => self.open_day(d),
+        }
+        Task::none()
+    }
+
+    fn on_key(&mut self, key: Key, m: keyboard::Modifiers, captured: bool) -> Task<Message> {
+        let cmd = m.control() || m.logo();
+        if key == Key::Named(Named::Escape) {
+            if self.scope.is_some() {
+                self.scope = None;
+            } else if self.editor.is_some() {
+                self.editor = None;
+            } else if self.shortcuts {
+                self.shortcuts = false;
+            } else if !self.search.is_empty() {
+                self.search.clear();
+                self.results.clear();
+            } else if !captured {
+                self.selected = None;
+            }
+            return Task::none();
+        }
+        if cmd && key == Key::Named(Named::Enter) && self.editor.is_some() {
+            if let Some(e) = self.editor.as_mut()
+                && let Outcome::Save = e.update(EditorMsg::Save) {
+                    self.save_editor();
+                }
+            return Task::none();
+        }
+        if let Some(ask) = self.scope.as_mut() {
+            let opts: Vec<EditScope> = [EditScope::ThisOccurrence, EditScope::ThisAndFollowing, EditScope::AllOccurrences]
+                .into_iter()
+                .filter(|s| ask.allow_this || *s != EditScope::ThisOccurrence)
+                .collect();
+            let pos = opts.iter().position(|s| *s == ask.choice).unwrap_or(0);
+            match key {
+                Key::Named(Named::ArrowDown) => ask.choice = opts[(pos + 1).min(opts.len() - 1)],
+                Key::Named(Named::ArrowUp) => ask.choice = opts[pos.saturating_sub(1)],
+                Key::Named(Named::Enter) => self.choose_scope(),
+                _ => {}
+            }
+            return Task::none();
+        }
+        if captured || self.modal_open() {
+            return Task::none();
+        }
+        if cmd && matches!(&key, Key::Character(c) if c.as_str().eq_ignore_ascii_case("z")) {
+            self.undo();
+            return Task::none();
+        }
+        if cmd || m.alt() {
+            return Task::none();
+        }
+        match key.as_ref() {
+            Key::Named(Named::ArrowLeft) => self.step(-1),
+            Key::Named(Named::ArrowRight) => self.step(1),
+            Key::Named(Named::Enter) => {
+                if let Some((id, _)) = self.selected.clone() {
+                    return self.edit(&id);
+                }
+            }
+            Key::Named(Named::Delete | Named::Backspace) => {
+                if let Some(inst) = self.selected_instance().cloned() {
+                    self.remove(inst);
+                }
+            }
+            Key::Character(ch) => {
+                let ch = ch.to_lowercase();
+                match ch.as_str() {
+                    "t" => {
+                        self.selected = None;
+                        let today = self.now.date();
+                        self.go_to(today);
+                        self.refresh();
+                    }
+                    "h" => self.step(-1),
+                    "l" => self.step(1),
+                    "d" => self.pick_view(ViewPick::Day),
+                    "w" => self.pick_view(ViewPick::Week),
+                    "m" => self.pick_view(ViewPick::Month),
+                    "[" => {
+                        if self.view == View::Grid {
+                            self.set_days(self.n as i64 - 1, None);
+                        }
+                    }
+                    "]" => {
+                        if self.view == View::Grid {
+                            self.set_days(self.n as i64 + 1, None);
+                        }
+                    }
+                    "+" | "=" => {
+                        if self.view == View::Grid {
+                            self.set_hour(self.hour_h * 1.25, None);
+                        }
+                    }
+                    "-" | "_" => {
+                        if self.view == View::Grid {
+                            self.set_hour(self.hour_h / 1.25, None);
+                        }
+                    }
+                    "n" | "c" => return self.new_event(),
+                    "/" => return operation::focus(SEARCH_ID),
+                    "?" => self.shortcuts = true,
+                    "\\" => {
+                        self.sidebar = !self.sidebar;
+                        self.refresh();
+                    }
+                    "e" => {
+                        if let Some((id, _)) = self.selected.clone() {
+                            return self.edit(&id);
+                        }
+                    }
+                    d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() && d != "0" => {
+                        self.set_days(d.parse::<i64>().unwrap_or(7), None);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let events = event::listen_with(|event, status, _window| match event {
+            Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => Some(Message::Key {
+                key,
+                modifiers,
+                captured: status == event::Status::Captured,
+            }),
+            Event::Window(window::Event::Resized(size)) => Some(Message::Resized(size)),
+            Event::Window(window::Event::Opened { size, .. }) => Some(Message::Resized(size)),
+            _ => None,
+        });
+        // The now line moves once a minute; the toast needs a finer clock to leave on time.
+        let every = if self.toast.is_some() { Duration::from_secs(1) } else { Duration::from_secs(30) };
+        Subscription::batch([events, time::every(every).map(|_| Message::Tick)])
+    }
+}
+
+fn strip_recurrence(item: &mut icedcal_core::Item) {
+    item.set_rrule(None);
+    item.set_recurrence_id(None);
+    let c = item.component_mut();
+    c.remove_properties("RDATE");
+    c.remove_properties("EXDATE");
+    c.remove_properties("EXRULE");
+}
