@@ -71,12 +71,7 @@ fn expansion_through_the_store() {
             assert_eq!(r.describe(start.date()), case["summary"], "{name}: summary");
         }
         let obj = new_object("t", start, end, all_day, "", "", rule.as_ref(), tz);
-        let cal = Calendar {
-            id: "c".into(),
-            name: "C".into(),
-            color: CalColor::Green,
-            visible: true,
-        };
+        let cal = Calendar::local("c", "C", crate::colors::Tint::Named(CalColor::Green));
         let mut store = Store::in_memory(vec![cal], Vec::new());
         let id = store.add("c", obj);
 
@@ -172,8 +167,14 @@ fn layout_column_matches() {
     let out = layout_column(&spans, v["minLen"].as_f64().unwrap() as f32);
     for (i, it) in items.iter().enumerate() {
         let want = &v["expect"][it["id"].as_str().unwrap()];
-        assert!((out[i].left - want["left"].as_f64().unwrap() as f32).abs() < 1e-5, "{it}");
-        assert!((out[i].width - want["width"].as_f64().unwrap() as f32).abs() < 1e-5, "{it}");
+        assert!(
+            (out[i].left - want["left"].as_f64().unwrap() as f32).abs() < 1e-5,
+            "{it}"
+        );
+        assert!(
+            (out[i].width - want["width"].as_f64().unwrap() as f32).abs() < 1e-5,
+            "{it}"
+        );
     }
 }
 
@@ -183,14 +184,21 @@ fn pack_lanes_matches() {
     let items = v["items"].as_array().unwrap();
     let bars: Vec<(usize, usize)> = items
         .iter()
-        .map(|i| (i["c0"].as_u64().unwrap() as usize, i["c1"].as_u64().unwrap() as usize))
+        .map(|i| {
+            (
+                i["c0"].as_u64().unwrap() as usize,
+                i["c1"].as_u64().unwrap() as usize,
+            )
+        })
         .collect();
     let (lanes, count) = pack_lanes(&bars);
     assert_eq!(count as u64, v["expect"]["count"].as_u64().unwrap());
     for (i, it) in items.iter().enumerate() {
         assert_eq!(
             lanes[i] as u64,
-            v["expect"]["lane"][it["id"].as_str().unwrap()].as_u64().unwrap()
+            v["expect"]["lane"][it["id"].as_str().unwrap()]
+                .as_u64()
+                .unwrap()
         );
     }
 }

@@ -116,7 +116,11 @@ pub fn fmt_hour(hour: u32, h24: bool) -> String {
     if h24 {
         format!("{hour:02}:00")
     } else {
-        let h12 = if hour.is_multiple_of(12) { 12 } else { hour % 12 };
+        let h12 = if hour.is_multiple_of(12) {
+            12
+        } else {
+            hour % 12
+        };
         format!("{h12} {}", if hour < 12 { "am" } else { "pm" })
     }
 }
@@ -153,7 +157,10 @@ pub fn fmt_period(first: NaiveDate, last: NaiveDate) -> String {
     if first == last {
         return fmt_date_long(first);
     }
-    let (m0, m1) = (MON_SHORT[first.month0() as usize], MON_SHORT[last.month0() as usize]);
+    let (m0, m1) = (
+        MON_SHORT[first.month0() as usize],
+        MON_SHORT[last.month0() as usize],
+    );
     if first.year() != last.year() {
         format!("{m0} {} – {m1} {}", first.year(), last.year())
     } else if first.month() != last.month() {
@@ -250,9 +257,18 @@ mod tests {
     fn formats() {
         assert_eq!(fmt_date(d("2026-12-12")), "Sat 12 Dec 2026");
         assert_eq!(fmt_date_long(d("2026-12-10")), "Thursday, 10 December 2026");
-        assert_eq!(fmt_period(d("2026-12-07"), d("2026-12-13")), "December 2026");
-        assert_eq!(fmt_period(d("2026-12-28"), d("2027-01-03")), "Dec 2026 – Jan 2027");
-        assert_eq!(fmt_period(d("2026-11-30"), d("2026-12-06")), "Nov – Dec 2026");
+        assert_eq!(
+            fmt_period(d("2026-12-07"), d("2026-12-13")),
+            "December 2026"
+        );
+        assert_eq!(
+            fmt_period(d("2026-12-28"), d("2027-01-03")),
+            "Dec 2026 – Jan 2027"
+        );
+        assert_eq!(
+            fmt_period(d("2026-11-30"), d("2026-12-06")),
+            "Nov – Dec 2026"
+        );
         assert_eq!(fmt_minutes(9 * 60 + 5, true), "09:05");
         assert_eq!(fmt_minutes(0, false), "12:00 am");
         assert_eq!(fmt_minutes(13 * 60 + 30, false), "1:30 pm");

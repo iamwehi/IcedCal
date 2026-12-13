@@ -26,5 +26,7 @@ for _ in $(seq 100); do
   sleep 0.2
 done
 
-ICEDCAL_TEST_CALDAV_URL="http://127.0.0.1:$port/" \
-  cargo test -p icedcal-core --test caldav_live -- --nocapture "$@"
+export ICEDCAL_TEST_CALDAV_URL="http://127.0.0.1:$port/"
+cargo test -p icedcal-core --test caldav_live -- --nocapture "$@"
+# The window's sync, through its store, against the same server.
+cargo test -p icedcal-app sync::live -- --nocapture "$@"

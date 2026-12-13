@@ -5,17 +5,38 @@
 #![allow(dead_code)]
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Rgba { pub r: u8, pub g: u8, pub b: u8, pub a: f32 }
+pub struct Rgba {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: f32,
+}
 
 impl Rgba {
-    pub const fn new(r: u8, g: u8, b: u8, a: f32) -> Self { Self { r, g, b, a } }
+    pub const fn new(r: u8, g: u8, b: u8, a: f32) -> Self {
+        Self { r, g, b, a }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ThemeId { Dark, DarkHard, DarkSoft, Light, LightHard, LightSoft }
+pub enum ThemeId {
+    Dark,
+    DarkHard,
+    DarkSoft,
+    Light,
+    LightHard,
+    LightSoft,
+}
 
 impl ThemeId {
-    pub const ALL: [ThemeId; 6] = [ThemeId::Dark, ThemeId::DarkHard, ThemeId::DarkSoft, ThemeId::Light, ThemeId::LightHard, ThemeId::LightSoft];
+    pub const ALL: [ThemeId; 6] = [
+        ThemeId::Dark,
+        ThemeId::DarkHard,
+        ThemeId::DarkSoft,
+        ThemeId::Light,
+        ThemeId::LightHard,
+        ThemeId::LightSoft,
+    ];
     pub const fn label(self) -> &'static str {
         match self {
             ThemeId::Dark => "Dark",
@@ -506,7 +527,14 @@ pub const LIGHT_SOFT: Palette = Palette {
 
 /// The six calendar colours an event can take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CalColor { Red, Yellow, Green, Blue, Purple, Grey }
+pub enum CalColor {
+    Red,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+    Grey,
+}
 
 impl Palette {
     /// (fill, mark) for a calendar colour. Text on the fill is always `self.text`.
@@ -577,32 +605,104 @@ pub mod size {
 
 /// A text style. `mono` selects Atkinson Hyperlegible Mono, otherwise Atkinson Hyperlegible Next.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TextStyle { pub size: f32, pub line_height: f32, pub weight: u16, pub mono: bool, pub letter_spacing_em: f32 }
+pub struct TextStyle {
+    pub size: f32,
+    pub line_height: f32,
+    pub weight: u16,
+    pub mono: bool,
+    pub letter_spacing_em: f32,
+}
 
 pub mod text {
     use super::TextStyle;
     /// The visible period in the toolbar. One per window.
-    pub const TITLE: TextStyle = TextStyle { size: 20.0, line_height: 28.0, weight: 700, mono: false, letter_spacing_em: 0.00 };
+    pub const TITLE: TextStyle = TextStyle {
+        size: 20.0,
+        line_height: 28.0,
+        weight: 700,
+        mono: false,
+        letter_spacing_em: 0.00,
+    };
     /// Dialog titles and the event title in the popover.
-    pub const HEADING: TextStyle = TextStyle { size: 16.0, line_height: 24.0, weight: 700, mono: false, letter_spacing_em: 0.00 };
+    pub const HEADING: TextStyle = TextStyle {
+        size: 16.0,
+        line_height: 24.0,
+        weight: 700,
+        mono: false,
+        letter_spacing_em: 0.00,
+    };
     /// The date in a day header. Weight 700 on today.
-    pub const DAY_NUMBER: TextStyle = TextStyle { size: 20.0, line_height: 24.0, weight: 600, mono: false, letter_spacing_em: 0.00 };
+    pub const DAY_NUMBER: TextStyle = TextStyle {
+        size: 20.0,
+        line_height: 24.0,
+        weight: 600,
+        mono: false,
+        letter_spacing_em: 0.00,
+    };
     /// Descriptions, field values, menu items.
-    pub const BODY: TextStyle = TextStyle { size: 14.0, line_height: 20.0, weight: 400, mono: false, letter_spacing_em: 0.00 };
+    pub const BODY: TextStyle = TextStyle {
+        size: 14.0,
+        line_height: 20.0,
+        weight: 400,
+        mono: false,
+        letter_spacing_em: 0.00,
+    };
     /// Button labels and emphasised values.
-    pub const BODY_STRONG: TextStyle = TextStyle { size: 14.0, line_height: 20.0, weight: 600, mono: false, letter_spacing_em: 0.00 };
+    pub const BODY_STRONG: TextStyle = TextStyle {
+        size: 14.0,
+        line_height: 20.0,
+        weight: 600,
+        mono: false,
+        letter_spacing_em: 0.00,
+    };
     /// The title inside an event block or chip.
-    pub const EVENT_TITLE: TextStyle = TextStyle { size: 13.0, line_height: 16.0, weight: 600, mono: false, letter_spacing_em: 0.00 };
+    pub const EVENT_TITLE: TextStyle = TextStyle {
+        size: 13.0,
+        line_height: 16.0,
+        weight: 600,
+        mono: false,
+        letter_spacing_em: 0.00,
+    };
     /// Location and description excerpts inside tall event blocks; sidebar rows.
-    pub const SMALL: TextStyle = TextStyle { size: 13.0, line_height: 18.0, weight: 400, mono: false, letter_spacing_em: 0.00 };
+    pub const SMALL: TextStyle = TextStyle {
+        size: 13.0,
+        line_height: 18.0,
+        weight: 400,
+        mono: false,
+        letter_spacing_em: 0.00,
+    };
     /// Field labels, weekday names, section headers. Sentence case, never all caps.
-    pub const LABEL: TextStyle = TextStyle { size: 12.0, line_height: 16.0, weight: 600, mono: false, letter_spacing_em: 0.02 };
+    pub const LABEL: TextStyle = TextStyle {
+        size: 12.0,
+        line_height: 16.0,
+        weight: 600,
+        mono: false,
+        letter_spacing_em: 0.02,
+    };
     /// Helper lines and summaries. 12px is the floor: nothing in the product is set smaller.
-    pub const CAPTION: TextStyle = TextStyle { size: 12.0, line_height: 16.0, weight: 400, mono: false, letter_spacing_em: 0.00 };
+    pub const CAPTION: TextStyle = TextStyle {
+        size: 12.0,
+        line_height: 16.0,
+        weight: 400,
+        mono: false,
+        letter_spacing_em: 0.00,
+    };
     /// Every clock time in the grid: hour labels, event times, the now label.
-    pub const TIME: TextStyle = TextStyle { size: 12.0, line_height: 16.0, weight: 500, mono: true, letter_spacing_em: 0.00 };
+    pub const TIME: TextStyle = TextStyle {
+        size: 12.0,
+        line_height: 16.0,
+        weight: 500,
+        mono: true,
+        letter_spacing_em: 0.00,
+    };
     /// Time and number fields in the editor, zoom read-outs.
-    pub const TIME_FIELD: TextStyle = TextStyle { size: 14.0, line_height: 20.0, weight: 500, mono: true, letter_spacing_em: 0.00 };
+    pub const TIME_FIELD: TextStyle = TextStyle {
+        size: 14.0,
+        line_height: 20.0,
+        weight: 500,
+        mono: true,
+        letter_spacing_em: 0.00,
+    };
 }
 
 pub const FONT_SANS: &str = "Atkinson Hyperlegible Next";

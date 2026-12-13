@@ -3,10 +3,15 @@
 use std::fmt;
 
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
-use iced::widget::{Id, button, column, container, pick_list, row, scrollable, space, text_editor, text_input};
+use iced::widget::{
+    Id, button, column, container, pick_list, row, scrollable, space, text_editor, text_input,
+};
 use iced::{Alignment, Element, Length, Padding};
 
-use crate::dates::{WD_LETTER, WD_LONG, add_days, add_months, at_minutes, day_diff, first_of_month, fmt_date, fmt_minutes, minutes_of, parse_time, start_of_day, wd};
+use crate::dates::{
+    WD_LETTER, WD_LONG, add_days, add_months, at_minutes, day_diff, first_of_month, fmt_date,
+    fmt_minutes, minutes_of, parse_time, start_of_day, wd,
+};
 use crate::rules::{Freq, MonthMode, Preset, Rule, position_in_month};
 use crate::store::{Calendar, Instance};
 use crate::style::{self, Btn, c, icon, styled, weighted};
@@ -66,7 +71,7 @@ pub struct Editor {
     count_text: String,
     open_date: Option<DateTarget>,
     picker_month: NaiveDate,
-    h24: bool,
+    pub h24: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -186,7 +191,11 @@ impl Editor {
 
     /// The range ends before it starts and cannot be saved.
     pub fn is_bad(&self) -> bool {
-        if self.all_day { self.end <= self.start } else { self.end < self.start }
+        if self.all_day {
+            self.end <= self.start
+        } else {
+            self.end < self.start
+        }
     }
 
     pub fn rule_changed(&self) -> bool {
@@ -208,7 +217,11 @@ impl Editor {
     }
 
     fn last_day(&self) -> NaiveDate {
-        if self.all_day { add_days(self.end.date(), -1).max(self.start.date()) } else { self.end.date() }
+        if self.all_day {
+            add_days(self.end.date(), -1).max(self.start.date())
+        } else {
+            self.end.date()
+        }
     }
 
     fn set_start_time(&mut self, m: i64) {
@@ -229,22 +242,25 @@ impl Editor {
     fn commit_times(&mut self) {
         if !self.all_day {
             if let Some(m) = parse_time(&self.from_text)
-                && m != minutes_of(self.start) {
-                    self.set_start_time(m);
-                }
+                && m != minutes_of(self.start)
+            {
+                self.set_start_time(m);
+            }
             if let Some(m) = parse_time(&self.to_text)
-                && m != minutes_of(self.end) {
-                    self.set_end_time(m);
-                }
+                && m != minutes_of(self.end)
+            {
+                self.set_end_time(m);
+            }
         }
         if let RuleState::Rule(r) = &mut self.rule {
             if let Ok(n) = self.interval_text.trim().parse::<u32>() {
                 r.interval = n.clamp(1, 99);
             }
             if r.count.is_some()
-                && let Ok(n) = self.count_text.trim().parse::<u32>() {
-                    r.count = Some(n.clamp(1, 999));
-                }
+                && let Ok(n) = self.count_text.trim().parse::<u32>()
+            {
+                r.count = Some(n.clamp(1, 999));
+            }
         }
         self.sync_texts();
     }
@@ -257,17 +273,31 @@ impl Editor {
     }
 
     pub fn update(&mut self, msg: EditorMsg) -> Outcome {
-        if !matches!(msg, EditorMsg::FromText(_) | EditorMsg::ToText(_) | EditorMsg::Interval(_) | EditorMsg::Count(_)) {
+        if !matches!(
+            msg,
+            EditorMsg::FromText(_)
+                | EditorMsg::ToText(_)
+                | EditorMsg::Interval(_)
+                | EditorMsg::Count(_)
+        ) {
             self.commit_times();
         }
         match msg {
             EditorMsg::Title(t) => self.title = t,
             EditorMsg::ToggleDate(t) => {
-                self.open_date = if self.open_date == Some(t) { None } else { Some(t) };
+                self.open_date = if self.open_date == Some(t) {
+                    None
+                } else {
+                    Some(t)
+                };
                 let d = match t {
                     DateTarget::Start => self.start.date(),
                     DateTarget::End => self.last_day(),
-                    DateTarget::Until => self.rule.rule().and_then(|r| r.until).unwrap_or(self.start.date()),
+                    DateTarget::Until => self
+                        .rule
+                        .rule()
+                        .and_then(|r| r.until)
+                        .unwrap_or(self.start.date()),
                 };
                 self.picker_month = first_of_month(d);
             }
@@ -280,7 +310,11 @@ impl Editor {
                         self.end += shift;
                     }
                     Some(DateTarget::End) => {
-                        self.end = if self.all_day { start_of_day(add_days(d, 1)) } else { at_minutes(d, minutes_of(self.end)) };
+                        self.end = if self.all_day {
+                            start_of_day(add_days(d, 1))
+                        } else {
+                            at_minutes(d, minutes_of(self.end))
+                        };
                     }
                     Some(DateTarget::Until) => {
                         if let Some(r) = self.rule_mut() {
@@ -298,7 +332,11 @@ impl Editor {
             EditorMsg::CommitTimes => {}
             EditorMsg::AllDay(on) => {
                 if on {
-                    let last = if self.end > self.start { (self.end - Duration::minutes(1)).date() } else { self.end.date() };
+                    let last = if self.end > self.start {
+                        (self.end - Duration::minutes(1)).date()
+                    } else {
+                        self.end.date()
+                    };
                     self.start = start_of_day(self.start.date());
                     self.end = start_of_day(add_days(last.max(self.start.date()), 1));
                 } else {
@@ -322,7 +360,9 @@ impl Editor {
                 }
                 Some(p) => {
                     self.custom = false;
-                    self.rule = p.rule(self.start.date()).map_or(RuleState::None, RuleState::Rule);
+                    self.rule = p
+                        .rule(self.start.date())
+                        .map_or(RuleState::None, RuleState::Rule);
                     self.sync_texts();
                 }
             },
@@ -392,7 +432,11 @@ impl Editor {
                 }
             }
             EditorMsg::Save => {
-                return if self.is_bad() { Outcome::None } else { Outcome::Save };
+                return if self.is_bad() {
+                    Outcome::None
+                } else {
+                    Outcome::Save
+                };
             }
             EditorMsg::Cancel => return Outcome::Cancel,
             EditorMsg::Delete => return Outcome::Delete,
@@ -402,23 +446,43 @@ impl Editor {
 
     // -- view -------------------------------------------------------------------------
 
-    pub fn view<'a>(&'a self, p: &'static Palette, calendars: &'a [Calendar], today: NaiveDate) -> Element<'a, EditorMsg> {
+    pub fn view<'a>(
+        &'a self,
+        p: &'static Palette,
+        calendars: &'a [Calendar],
+        today: NaiveDate,
+    ) -> Element<'a, EditorMsg> {
         let label = |s: &'a str| styled(s, ts::LABEL).color(c(p.text_muted));
         let field = |name: &'a str, body: Element<'a, EditorMsg>| -> Element<'a, EditorMsg> {
             column![label(name), body].spacing(4).into()
         };
         // The date fields share what the time fields and the switch leave.
         let wide = |name: &'a str, body: Element<'a, EditorMsg>| -> Element<'a, EditorMsg> {
-            column![label(name), body].spacing(4).width(Length::FillPortion(1)).into()
+            column![label(name), body]
+                .spacing(4)
+                .width(Length::FillPortion(1))
+                .into()
         };
 
         let head = row![
-            styled(if self.is_new() { "New event" } else { "Edit event" }, ts::HEADING),
+            styled(
+                if self.is_new() {
+                    "New event"
+                } else {
+                    "Edit event"
+                },
+                ts::HEADING
+            ),
             space::horizontal(),
             widgets::icon_button(p, "x", "Close", Some(EditorMsg::Cancel), false),
         ]
         .align_y(Alignment::Center)
-        .padding(Padding { top: 8.0, right: 8.0, bottom: 0.0, left: 16.0 })
+        .padding(Padding {
+            top: 8.0,
+            right: 8.0,
+            bottom: 0.0,
+            left: 16.0,
+        })
         .height(48);
 
         let title = text_input("Add a title", &self.title)
@@ -434,7 +498,9 @@ impl Editor {
         let date_btn = |t: DateTarget, d: NaiveDate| -> Element<'a, EditorMsg> {
             button(
                 row![
-                    styled(fmt_date(d), ts::BODY).width(Length::Fill).wrapping(iced::widget::text::Wrapping::None),
+                    styled(fmt_date(d), ts::BODY)
+                        .width(Length::Fill)
+                        .wrapping(iced::widget::text::Wrapping::None),
                     icon("calendar", 16.0, c(p.text)),
                 ]
                 .align_y(Alignment::Center)
@@ -446,7 +512,10 @@ impl Editor {
             .style(style::select_button(p))
             .into()
         };
-        let time_field = |value: &'a str, on: fn(String) -> EditorMsg, invalid: bool| -> Element<'a, EditorMsg> {
+        let time_field = |value: &'a str,
+                          on: fn(String) -> EditorMsg,
+                          invalid: bool|
+         -> Element<'a, EditorMsg> {
             text_input("", value)
                 .on_input(on)
                 .on_submit(EditorMsg::CommitTimes)
@@ -461,15 +530,31 @@ impl Editor {
         let bad = self.is_bad();
         let from_bad = parse_time(&self.from_text).is_none();
         let to_bad = parse_time(&self.to_text).is_none() || bad;
-        let mut when = row![wide("Starts", date_btn(DateTarget::Start, self.start.date()))].spacing(8).align_y(Alignment::End);
+        let mut when = row![wide(
+            "Starts",
+            date_btn(DateTarget::Start, self.start.date())
+        )]
+        .spacing(8)
+        .align_y(Alignment::End);
         if !self.all_day {
             when = when
-                .push(field("From", time_field(&self.from_text, EditorMsg::FromText, from_bad)))
-                .push(field("To", time_field(&self.to_text, EditorMsg::ToText, to_bad)));
+                .push(field(
+                    "From",
+                    time_field(&self.from_text, EditorMsg::FromText, from_bad),
+                ))
+                .push(field(
+                    "To",
+                    time_field(&self.to_text, EditorMsg::ToText, to_bad),
+                ));
         }
         when = when
             .push(wide("Ends", date_btn(DateTarget::End, self.last_day())))
-            .push(widgets::switch(p, "All day", self.all_day, EditorMsg::AllDay));
+            .push(widgets::switch(
+                p,
+                "All day",
+                self.all_day,
+                EditorMsg::AllDay,
+            ));
 
         let mut body = column![title, when].spacing(12);
         if matches!(self.open_date, Some(DateTarget::Start | DateTarget::End)) {
@@ -477,9 +562,15 @@ impl Editor {
         }
         if bad {
             body = body.push(
-                row![icon("info", 14.0, c(p.text)), styled("The event ends before it starts.", weighted(ts::CAPTION, 600))]
-                    .spacing(6)
-                    .align_y(Alignment::Center),
+                row![
+                    icon("info", 14.0, c(p.text)),
+                    styled(
+                        "The event ends before it starts.",
+                        weighted(ts::CAPTION, 600)
+                    )
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
             );
         }
 
@@ -487,10 +578,19 @@ impl Editor {
         let start = self.start.date();
         let mut choices: Vec<RepeatChoice> = Preset::ALL
             .iter()
-            .map(|p| RepeatChoice { preset: Some(*p), label: p.label(start) })
+            .map(|p| RepeatChoice {
+                preset: Some(*p),
+                label: p.label(start),
+            })
             .collect();
         if let RuleState::Kept(_) = &self.original_rule {
-            choices.insert(0, RepeatChoice { preset: None, label: "Keep the current rule".into() });
+            choices.insert(
+                0,
+                RepeatChoice {
+                    preset: None,
+                    label: "Keep the current rule".into(),
+                },
+            );
         }
         let current = if self.custom {
             Some(Preset::Custom)
@@ -509,9 +609,21 @@ impl Editor {
             .width(Length::Fill)
             .style(style::pick_list_style(p, false))
             .menu_style(style::menu_style(p));
-        let cals: Vec<CalChoice> = calendars.iter().map(|c| CalChoice { id: c.id.clone(), name: c.name.clone() }).collect();
+        // Read-only calendars take no new events; the event's own stays listed.
+        let cals: Vec<CalChoice> = calendars
+            .iter()
+            .filter(|c| !c.read_only || c.id == self.calendar)
+            .map(|c| CalChoice {
+                id: c.id.clone(),
+                name: c.name.clone(),
+            })
+            .collect();
         let cal_sel = cals.iter().find(|c| c.id == self.calendar).cloned();
-        let cal_color = calendars.iter().find(|c| c.id == self.calendar).map(|c| c.color).unwrap_or(crate::theme::CalColor::Grey);
+        let cal_color = calendars
+            .iter()
+            .find(|c| c.id == self.calendar)
+            .map(|c| c.color)
+            .unwrap_or(crate::colors::Tint::Named(crate::theme::CalColor::Grey));
         let calendar = container(
             row![
                 style::swatch(p, cal_color, 10.0),
@@ -526,15 +638,26 @@ impl Editor {
             .spacing(4)
             .align_y(Alignment::Center),
         )
-        .padding(Padding { left: 10.0, right: 6.0, ..Padding::ZERO })
+        .padding(Padding {
+            left: 10.0,
+            right: 6.0,
+            ..Padding::ZERO
+        })
         .height(32)
         .style(style::field_box(p, false));
-        body = body.push(row![field("Repeat", repeat.into()), field("Calendar", calendar.into())].spacing(12));
+        body = body.push(
+            row![
+                field("Repeat", repeat.into()),
+                field("Calendar", calendar.into())
+            ]
+            .spacing(12),
+        );
 
         if self.custom
-            && let RuleState::Rule(r) = &self.rule {
-                body = body.push(self.recurrence(p, r, today));
-            }
+            && let RuleState::Rule(r) = &self.rule
+        {
+            body = body.push(self.recurrence(p, r, today));
+        }
 
         let location = container(
             row![
@@ -567,29 +690,63 @@ impl Editor {
 
         let mut foot = row![].spacing(8).align_y(Alignment::Center);
         if !self.is_new() {
-            foot = foot.push(widgets::text_button(p, Btn::Ghost, Some("trash"), "Delete", None, Some(EditorMsg::Delete)));
+            foot = foot.push(widgets::text_button(
+                p,
+                Btn::Ghost,
+                Some("trash"),
+                "Delete",
+                None,
+                Some(EditorMsg::Delete),
+            ));
         }
         foot = foot
             .push(space::horizontal())
-            .push(widgets::text_button(p, Btn::Quiet, None, "Cancel", None, Some(EditorMsg::Cancel)))
-            .push(widgets::text_button(p, Btn::Primary, None, "Save", Some("Ctrl ↵"), (!bad).then_some(EditorMsg::Save)));
+            .push(widgets::text_button(
+                p,
+                Btn::Quiet,
+                None,
+                "Cancel",
+                None,
+                Some(EditorMsg::Cancel),
+            ))
+            .push(widgets::text_button(
+                p,
+                Btn::Primary,
+                None,
+                "Save",
+                Some("Ctrl ↵"),
+                (!bad).then_some(EditorMsg::Save),
+            ));
 
         let dialog = column![
             head,
-            scrollable(container(body).padding(Padding { top: 8.0, right: 16.0, bottom: 16.0, left: 16.0 }))
-                .style(style::scrollable_style(p))
-                .height(Length::Shrink),
+            scrollable(container(body).padding(Padding {
+                top: 8.0,
+                right: 16.0,
+                bottom: 16.0,
+                left: 16.0
+            }))
+            .style(style::scrollable_style(p))
+            .height(Length::Shrink),
             style::hairline(c(p.line), true),
             container(foot).padding([12, 16]),
         ];
-        container(dialog).width(600).max_height(760).style(style::panel(p, true)).into()
+        container(dialog)
+            .width(600)
+            .max_height(760)
+            .style(style::panel(p, true))
+            .into()
     }
 
     fn picker<'a>(&'a self, p: &'static Palette, today: NaiveDate) -> Element<'a, EditorMsg> {
         let sel = match self.open_date {
             Some(DateTarget::Start) => self.start.date(),
             Some(DateTarget::End) => self.last_day(),
-            _ => self.rule.rule().and_then(|r| r.until).unwrap_or(self.start.date()),
+            _ => self
+                .rule
+                .rule()
+                .and_then(|r| r.until)
+                .unwrap_or(self.start.date()),
         };
         container(widgets::mini_month(
             p,
@@ -607,12 +764,30 @@ impl Editor {
         .into()
     }
 
-    fn recurrence<'a>(&'a self, p: &'static Palette, r: &'a Rule, today: NaiveDate) -> Element<'a, EditorMsg> {
+    fn recurrence<'a>(
+        &'a self,
+        p: &'static Palette,
+        r: &'a Rule,
+        today: NaiveDate,
+    ) -> Element<'a, EditorMsg> {
         let start = self.start.date();
-        let word = |s: &'a str| container(styled(s, ts::LABEL).color(c(p.text_muted))).width(44).center_y(32);
+        let word = |s: &'a str| {
+            container(styled(s, ts::LABEL).color(c(p.text_muted)))
+                .width(44)
+                .center_y(32)
+        };
         let iv = r.interval.max(1);
-        let freqs: Vec<FreqChoice> = Freq::ALL.iter().map(|f| FreqChoice { freq: *f, plural: iv > 1 }).collect();
-        let cur = FreqChoice { freq: r.freq, plural: iv > 1 };
+        let freqs: Vec<FreqChoice> = Freq::ALL
+            .iter()
+            .map(|f| FreqChoice {
+                freq: *f,
+                plural: iv > 1,
+            })
+            .collect();
+        let cur = FreqChoice {
+            freq: r.freq,
+            plural: iv > 1,
+        };
         let every = row![
             word("Every"),
             text_input("", &self.interval_text)
@@ -640,15 +815,32 @@ impl Editor {
                 let mut wds = row![].spacing(4);
                 for (i, l) in WD_LETTER.iter().enumerate() {
                     let on = days.contains(&i);
-                    wds = wds.push(widgets::weekday_toggle(p, l, WD_LONG[i], on, EditorMsg::Weekday(i)));
+                    wds = wds.push(widgets::weekday_toggle(
+                        p,
+                        l,
+                        WD_LONG[i],
+                        on,
+                        EditorMsg::Weekday(i),
+                    ));
                 }
                 col = col.push(row![word("On"), wds].spacing(8).align_y(Alignment::Center));
             }
             Freq::Monthly => {
-                let nth = ["first", "second", "third", "fourth", "last"][position_in_month(start) - 1];
+                let nth =
+                    ["first", "second", "third", "fourth", "last"][position_in_month(start) - 1];
                 let opts = column![
-                    widgets::radio(p, format!("day {}", start.day()), r.month_mode == MonthMode::Date, EditorMsg::MonthMode(MonthMode::Date)),
-                    widgets::radio(p, format!("the {nth} {}", WD_LONG[wd(start)]), r.month_mode == MonthMode::Weekday, EditorMsg::MonthMode(MonthMode::Weekday)),
+                    widgets::radio(
+                        p,
+                        format!("day {}", start.day()),
+                        r.month_mode == MonthMode::Date,
+                        EditorMsg::MonthMode(MonthMode::Date)
+                    ),
+                    widgets::radio(
+                        p,
+                        format!("the {nth} {}", WD_LONG[wd(start)]),
+                        r.month_mode == MonthMode::Weekday,
+                        EditorMsg::MonthMode(MonthMode::Weekday)
+                    ),
                 ]
                 .spacing(2);
                 col = col.push(row![word("On"), opts].spacing(8));
@@ -666,7 +858,9 @@ impl Editor {
         let until_field: Element<'a, EditorMsg> = match r.until {
             Some(u) if ends == Ends::Until => button(
                 row![
-                    styled(fmt_date(u), ts::BODY).width(Length::Fill).wrapping(iced::widget::text::Wrapping::None),
+                    styled(fmt_date(u), ts::BODY)
+                        .width(Length::Fill)
+                        .wrapping(iced::widget::text::Wrapping::None),
                     icon("calendar", 16.0, c(p.text)),
                 ]
                 .spacing(8)
@@ -697,9 +891,34 @@ impl Editor {
             styled("a number of times", ts::BODY).into()
         };
         let mut end_opts = column![
-            widgets::radio(p, "never".to_string(), ends == Ends::Never, EditorMsg::Ends(Ends::Never)),
-            row![widgets::radio(p, "on".to_string(), ends == Ends::Until, EditorMsg::Ends(Ends::Until)), until_field].spacing(8).align_y(Alignment::Center),
-            row![widgets::radio(p, "after".to_string(), ends == Ends::Count, EditorMsg::Ends(Ends::Count)), count_field].spacing(8).align_y(Alignment::Center),
+            widgets::radio(
+                p,
+                "never".to_string(),
+                ends == Ends::Never,
+                EditorMsg::Ends(Ends::Never)
+            ),
+            row![
+                widgets::radio(
+                    p,
+                    "on".to_string(),
+                    ends == Ends::Until,
+                    EditorMsg::Ends(Ends::Until)
+                ),
+                until_field
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            row![
+                widgets::radio(
+                    p,
+                    "after".to_string(),
+                    ends == Ends::Count,
+                    EditorMsg::Ends(Ends::Count)
+                ),
+                count_field
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
         ]
         .spacing(2);
         if self.open_date == Some(DateTarget::Until) {
@@ -708,14 +927,21 @@ impl Editor {
         col = col.push(row![word("Ends"), end_opts].spacing(8));
         col = col.push(style::hairline(c(p.line), true));
         col = col.push(
-            row![icon("repeat", 14.0, c(p.text)), styled(r.describe(start), weighted(ts::CAPTION, 600))]
-                .spacing(6)
-                .align_y(Alignment::Center),
+            row![
+                icon("repeat", 14.0, c(p.text)),
+                styled(r.describe(start), weighted(ts::CAPTION, 600))
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
         );
         container(col)
             .padding(12)
             .style(move |_| container::Style {
-                border: iced::Border { color: c(p.line_strong), width: 1.0, radius: radius::MD.into() },
+                border: iced::Border {
+                    color: c(p.line_strong),
+                    width: 1.0,
+                    radius: radius::MD.into(),
+                },
                 ..container::Style::default()
             })
             .into()

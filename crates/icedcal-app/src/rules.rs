@@ -229,8 +229,10 @@ impl Rule {
                 }
             }
             Freq::Yearly => {
-                let month_ok = by_month.is_none_or(|m| m.parse::<u32>().ok() == Some(start.month()));
-                let day_ok = by_month_day.is_none_or(|d| d.parse::<u32>().ok() == Some(start.day()));
+                let month_ok =
+                    by_month.is_none_or(|m| m.parse::<u32>().ok() == Some(start.month()));
+                let day_ok =
+                    by_month_day.is_none_or(|d| d.parse::<u32>().ok() == Some(start.day()));
                 if by_day.is_some() || !month_ok || !day_ok {
                     return None;
                 }
@@ -377,11 +379,17 @@ mod tests {
     #[test]
     fn words() {
         let start = d("2026-12-08"); // a Tuesday, the second in its month
-        assert_eq!(Rule::weekly(vec![0, 1, 2, 3, 4]).describe(start), "Every weekday");
+        assert_eq!(
+            Rule::weekly(vec![0, 1, 2, 3, 4]).describe(start),
+            "Every weekday"
+        );
         let mut r = Rule::weekly(vec![3, 1]);
         r.interval = 2;
         assert_eq!(r.describe(start), "Every 2 weeks on Tue, Thu");
-        assert_eq!(Rule::weekly(vec![]).describe(start), "Every week on Tuesday");
+        assert_eq!(
+            Rule::weekly(vec![]).describe(start),
+            "Every week on Tuesday"
+        );
         let mut m = Rule::monthly(MonthMode::Weekday);
         m.until = Some(d("2027-04-07"));
         assert_eq!(
@@ -390,7 +398,10 @@ mod tests {
         );
         let mut y = Rule::new(Freq::Yearly);
         y.count = Some(10);
-        assert_eq!(y.describe(d("2026-12-12")), "Every year on 12 December, 10 times");
+        assert_eq!(
+            y.describe(d("2026-12-12")),
+            "Every year on 12 December, 10 times"
+        );
     }
 
     #[test]

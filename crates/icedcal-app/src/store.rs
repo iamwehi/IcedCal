@@ -3,11 +3,12 @@
 //!
 //! Layout on disk (under the data directory):
 //! ```text
-//! calendars.json                    [{ id, name, color, visible }]
+//! calendars.json                    [{ id, name, color, visible, account?, href?, … }]
+//! sync.json                         what accounts still have to upload, ETags, sync tokens
 //! events/<calendar id>/<entry id>.ics
 //! ```
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,52 +21,98 @@ use serde::{Deserialize, Serialize};
 
 use crate::dates::{add_days, start_of_day};
 use crate::rules::Rule;
+use crate::colors::Tint;
 use crate::theme::CalColor;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Calendar {
     pub id: String,
     pub name: String,
-    #[serde(with = "color_name")]
-    pub color: CalColor,
+    pub color: Tint,
     #[serde(default = "yes")]
     pub visible: bool,
+    /// The account it syncs with; none for a calendar on this computer only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// Its address on the account's server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub read_only: bool,
+    /// The colour was picked here, so the server's does not replace it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub color_pinned: bool,
+    /// The picked colour has not reached the server yet.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub color_unsent: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !b
+}
+
+impl Calendar {
+    pub fn local(id: &str, name: &str, color: Tint) -> Self {
+        Calendar {
+            id: id.into(),
+            name: name.into(),
+            color,
+            visible: true,
+            account: None,
+            href: None,
+            read_only: false,
+            color_pinned: false,
+            color_unsent: false,
+        }
+    }
+}
+
+/// What the server says about one of an account's calendars.
+#[derive(Clone, Debug)]
+pub struct ServerCalendar {
+    pub href: String,
+    pub name: String,
+    pub color: Option<String>,
+    pub read_only: bool,
+}
+
+/// Where an entry lives on its server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Remote {
+    pub href: String,
+    pub etag: Option<String>,
+}
+
+/// An entry deleted (or moved away) here, still to be deleted on its server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tombstone {
+    pub entry: String,
+    pub account: String,
+    pub calendar: String,
+    pub href: String,
+    pub etag: Option<String>,
+}
+
+/// What a sync remembers about one calendar between runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalState {
+    pub sync_token: Option<String>,
+    pub ctag: Option<String>,
+    pub etags: HashMap<String, String>,
+}
+
+/// Everything about accounts that is not an event: kept in `sync.json`, and never part
+/// of undo, so undoing an edit cannot bring back an old ETag.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct SyncBook {
+    states: HashMap<String, CalState>,
+    remote: HashMap<String, Remote>,
+    dirty: BTreeSet<String>,
+    tombstones: Vec<Tombstone>,
 }
 
 fn yes() -> bool {
     true
-}
-
-mod color_name {
-    use super::CalColor;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    pub fn serialize<S: Serializer>(c: &CalColor, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(super::color_label(*c))
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<CalColor, D::Error> {
-        let name = String::deserialize(d)?;
-        Ok(match name.as_str() {
-            "red" => CalColor::Red,
-            "yellow" => CalColor::Yellow,
-            "green" => CalColor::Green,
-            "blue" => CalColor::Blue,
-            "purple" => CalColor::Purple,
-            _ => CalColor::Grey,
-        })
-    }
-}
-
-pub fn color_label(c: CalColor) -> &'static str {
-    match c {
-        CalColor::Red => "red",
-        CalColor::Yellow => "yellow",
-        CalColor::Green => "green",
-        CalColor::Blue => "blue",
-        CalColor::Purple => "purple",
-        CalColor::Grey => "grey",
-    }
 }
 
 /// One stored resource: a series (master + overrides) or a one-time event.
@@ -89,7 +136,7 @@ pub struct Instance {
     pub id: InstanceId,
     pub rid: Option<IcalTime>,
     pub calendar: String,
-    pub color: CalColor,
+    pub color: Tint,
     pub title: String,
     pub location: String,
     pub description: String,
@@ -113,8 +160,7 @@ impl Instance {
 
     /// The last calendar day the event touches.
     pub fn last_day(&self) -> NaiveDate {
-        if self.all_day || (self.end > self.start && self.end.time() == chrono::NaiveTime::MIN)
-        {
+        if self.all_day || (self.end > self.start && self.end.time() == chrono::NaiveTime::MIN) {
             add_days(self.end.date(), -1).max(self.start.date())
         } else {
             self.end.date()
@@ -128,6 +174,10 @@ pub struct Store {
     pub calendars: Vec<Calendar>,
     pub entries: Vec<Entry>,
     dir: Option<PathBuf>,
+    book: SyncBook,
+    journal: Option<Vec<(String, Option<Entry>)>>,
+    revs: HashMap<String, u64>,
+    next_rev: u64,
 }
 
 /// Wall-clock time of a stored value, as seen in `tz`.
@@ -152,32 +202,25 @@ pub fn ical_of(local: NaiveDateTime, all_day: bool, like: Option<&IcalTime>, tz:
 }
 
 impl Store {
-    /// The store kept in `dir`, created with a starter calendar on first run.
+    /// The store kept in `dir`, created with two starter calendars on first run.
     pub fn open(dir: &Path) -> io::Result<Self> {
         fs::create_dir_all(dir.join("events"))?;
-        let cal_file = dir.join("calendars.json");
-        let calendars: Vec<Calendar> = match fs::read_to_string(&cal_file) {
+        let calendars: Vec<Calendar> = match fs::read_to_string(dir.join("calendars.json")) {
             Ok(s) => serde_json::from_str(&s).map_err(io::Error::other)?,
             Err(e) if e.kind() == io::ErrorKind::NotFound => vec![
-                Calendar {
-                    id: "personal".into(),
-                    name: "Personal".into(),
-                    color: CalColor::Green,
-                    visible: true,
-                },
-                Calendar {
-                    id: "work".into(),
-                    name: "Work".into(),
-                    color: CalColor::Blue,
-                    visible: true,
-                },
+                Calendar::local("personal", "Personal", Tint::Named(CalColor::Green)),
+                Calendar::local("work", "Work", Tint::Named(CalColor::Blue)),
             ],
+            Err(e) => return Err(e),
+        };
+        let book: SyncBook = match fs::read_to_string(dir.join("sync.json")) {
+            Ok(s) => serde_json::from_str(&s).map_err(io::Error::other)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => SyncBook::default(),
             Err(e) => return Err(e),
         };
         let mut entries = Vec::new();
         for cal in &calendars {
-            let cdir = dir.join("events").join(&cal.id);
-            let Ok(read) = fs::read_dir(&cdir) else {
+            let Ok(read) = fs::read_dir(dir.join("events").join(&cal.id)) else {
                 continue;
             };
             for f in read.flatten() {
@@ -192,31 +235,19 @@ impl Store {
                     .map_err(|e| e.to_string())
                     .and_then(|s| CalendarObject::parse(&s).map_err(|e| e.to_string()))
                 {
-                    Ok(obj) => entries.push(Entry {
-                        id: id.to_string(),
-                        calendar: cal.id.clone(),
-                        obj,
-                    }),
+                    Ok(obj) => entries.push(Entry { id: id.to_string(), calendar: cal.id.clone(), obj }),
                     Err(e) => eprintln!("icedcal: skipping {}: {e}", path.display()),
                 }
             }
         }
-        let store = Store {
-            calendars,
-            entries,
-            dir: Some(dir.to_path_buf()),
-        };
-        store.save_calendars()?;
+        let store = Store { calendars, entries, dir: Some(dir.to_path_buf()), book, ..Store::default() };
+        store.save_calendars();
         Ok(store)
     }
 
     /// A store that lives in memory only.
     pub fn in_memory(calendars: Vec<Calendar>, entries: Vec<Entry>) -> Self {
-        Store {
-            calendars,
-            entries,
-            dir: None,
-        }
+        Store { calendars, entries, ..Store::default() }
     }
 
     pub fn calendar(&self, id: &str) -> Option<&Calendar> {
@@ -225,6 +256,10 @@ impl Store {
 
     pub fn entry(&self, id: &str) -> Option<&Entry> {
         self.entries.iter().find(|e| e.id == id)
+    }
+
+    fn account_of(&self, calendar: &str) -> Option<&str> {
+        self.calendar(calendar).and_then(|c| c.account.as_deref())
     }
 
     /// Every occurrence of a visible calendar overlapping the days `[from, to)`,
@@ -246,117 +281,372 @@ impl Store {
         out
     }
 
-    // -- changes ----------------------------------------------------------------------
+    // -- changes from the window --------------------------------------------------------
+    //
+    // Everything the person does goes through `set_entry`, which writes the file, notes
+    // what an account has to upload, and records the old state for undo.
+
+    /// Start recording changes, for one undo step.
+    pub fn begin(&mut self) {
+        self.journal = Some(Vec::new());
+    }
+
+    /// Stop recording: what changed, with each entry's state before.
+    pub fn end(&mut self) -> Vec<(String, Option<Entry>)> {
+        self.journal.take().unwrap_or_default()
+    }
+
+    /// Put entries back as they were (undo), newest change first.
+    pub fn revert(&mut self, changes: Vec<(String, Option<Entry>)>) {
+        for (id, old) in changes.into_iter().rev() {
+            self.set_entry(&id, old);
+        }
+    }
 
     pub fn add(&mut self, calendar: &str, obj: CalendarObject) -> String {
         let id = uuid::Uuid::new_v4().to_string();
-        self.entries.push(Entry {
-            id: id.clone(),
-            calendar: calendar.to_string(),
-            obj,
-        });
-        self.persist(&id);
+        self.set_entry(&id, Some(Entry { id: id.clone(), calendar: calendar.to_string(), obj }));
         id
     }
 
     /// Write back what an edit or delete produced. A created half of a split series
     /// goes to `created_calendar`.
     pub fn apply(&mut self, entry: &str, outcome: EditOutcome, created_calendar: Option<&str>) {
-        let calendar = self
-            .entry(entry)
-            .map(|e| e.calendar.clone())
-            .unwrap_or_default();
-        match outcome.updated {
-            Some(obj) => {
-                if let Some(e) = self.entries.iter_mut().find(|e| e.id == entry) {
-                    e.obj = obj;
-                }
-                self.persist(entry);
-            }
-            None => self.remove(entry),
-        }
+        let calendar = self.entry(entry).map(|e| e.calendar.clone()).unwrap_or_default();
+        let new = outcome.updated.map(|obj| Entry { id: entry.to_string(), calendar: calendar.clone(), obj });
+        self.set_entry(entry, new);
         if let Some(obj) = outcome.created {
             self.add(created_calendar.unwrap_or(&calendar), obj);
         }
     }
 
+    #[cfg(test)]
     pub fn remove(&mut self, entry: &str) {
-        if let Some(pos) = self.entries.iter().position(|e| e.id == entry) {
-            let e = self.entries.remove(pos);
-            if let Some(path) = self.path_of(&e) {
-                let _ = fs::remove_file(path);
-            }
-        }
+        self.set_entry(entry, None);
     }
 
     /// Move a whole resource to another calendar.
     pub fn move_to(&mut self, entry: &str, calendar: &str) {
-        let Some(e) = self.entries.iter_mut().find(|e| e.id == entry) else {
-            return;
-        };
-        if e.calendar == calendar {
-            return;
-        }
-        let old = e.clone();
-        e.calendar = calendar.to_string();
-        if let Some(path) = self.path_of(&old) {
-            let _ = fs::remove_file(path);
-        }
-        self.persist(entry);
+        if let Some(mut e) = self.entry(entry).cloned()
+            && e.calendar != calendar {
+                e.calendar = calendar.to_string();
+                self.set_entry(entry, Some(e));
+            }
     }
 
-    /// Put the entries back as they were in `snapshot` (undo), writing only what differs.
-    pub fn restore(&mut self, snapshot: Vec<Entry>) {
-        let before: HashMap<String, Entry> = self
-            .entries
-            .drain(..)
-            .map(|e| (e.id.clone(), e))
-            .collect();
-        self.entries = snapshot;
-        for (id, old) in &before {
-            match self.entry(id) {
-                Some(now) if now == old => {}
-                Some(now) if now.calendar == old.calendar => self.persist(id),
-                _ => {
-                    if let Some(p) = self.path_of(old) {
-                        let _ = fs::remove_file(p);
-                    }
-                    if self.entry(id).is_some() {
-                        self.persist(id);
-                    }
-                }
-            }
-        }
-        let new_ids: Vec<String> = self
-            .entries
+    /// Accounts with changes waiting to go up.
+    pub fn accounts_to_push(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .book
+            .dirty
             .iter()
-            .filter(|e| !before.contains_key(&e.id))
-            .map(|e| e.id.clone())
+            .filter_map(|id| self.entry(id))
+            .filter_map(|e| self.account_of(&e.calendar))
+            .chain(self.book.tombstones.iter().map(|t| t.account.as_str()))
+            .map(str::to_string)
             .collect();
-        for id in new_ids {
-            self.persist(&id);
-        }
+        out.sort();
+        out.dedup();
+        out
     }
+
+    fn set_entry(&mut self, id: &str, new: Option<Entry>) {
+        let pos = self.entries.iter().position(|e| e.id == id);
+        let old = pos.map(|i| self.entries[i].clone());
+        if old == new {
+            return;
+        }
+        if let Some(j) = &mut self.journal
+            && !j.iter().any(|(k, _)| k == id) {
+                j.push((id.to_string(), old.clone()));
+            }
+
+        // Upload bookkeeping, for calendars that belong to an account.
+        let same_cal = matches!((&old, &new), (Some(o), Some(n)) if o.calendar == n.calendar);
+        if !same_cal
+            && let Some(o) = &old {
+                if let (Some(account), Some(r)) = (self.account_of(&o.calendar).map(str::to_string), self.book.remote.remove(id)) {
+                    self.book.tombstones.push(Tombstone {
+                        entry: id.to_string(),
+                        account,
+                        calendar: o.calendar.clone(),
+                        href: r.href,
+                        etag: r.etag,
+                    });
+                }
+                self.book.dirty.remove(id);
+            }
+        if let Some(n) = &new
+            && let Some(account) = self.account_of(&n.calendar).map(str::to_string) {
+                // Undoing a delete that has not gone up yet: the server copy is still
+                // there, so update it rather than creating another.
+                if !self.book.remote.contains_key(id)
+                    && let Some(i) = self.book.tombstones.iter().position(|t| t.entry == id && t.calendar == n.calendar && t.account == account) {
+                        let t = self.book.tombstones.remove(i);
+                        self.book.remote.insert(id.to_string(), Remote { href: t.href, etag: t.etag });
+                    }
+                self.book.dirty.insert(id.to_string());
+            }
+
+        if let Some(o) = &old
+            && new.as_ref().is_none_or(|n| n.calendar != o.calendar) {
+                self.delete_file(o);
+            }
+        match (pos, new) {
+            (Some(i), Some(n)) => self.entries[i] = n,
+            (Some(i), None) => {
+                self.entries.remove(i);
+            }
+            (None, Some(n)) => self.entries.push(n),
+            (None, None) => {}
+        }
+        if self.entry(id).is_some() {
+            self.persist(id);
+        }
+        self.bump(id);
+        self.save_book();
+    }
+
+    fn bump(&mut self, id: &str) {
+        self.next_rev += 1;
+        self.revs.insert(id.to_string(), self.next_rev);
+    }
+
+    /// Changes each time the entry does; a sync uses it to tell whether an upload is
+    /// still current.
+    pub fn rev(&self, id: &str) -> u64 {
+        self.revs.get(id).copied().unwrap_or(0)
+    }
+
+    // -- calendars ----------------------------------------------------------------------
 
     pub fn set_visible(&mut self, calendar: &str, visible: bool) {
         if let Some(c) = self.calendars.iter_mut().find(|c| c.id == calendar) {
             c.visible = visible;
         }
-        if let Err(e) = self.save_calendars() {
-            eprintln!("icedcal: could not save calendars: {e}");
+        self.save_calendars();
+    }
+
+    /// A colour the person picked. For an account's calendar it is kept over the
+    /// server's from now on.
+    pub fn set_color(&mut self, calendar: &str, color: Tint) {
+        if let Some(c) = self.calendars.iter_mut().find(|c| c.id == calendar) {
+            c.color = color;
+            c.color_pinned = c.account.is_some();
+            // The server will not take it for a read-only calendar; it stays here.
+            c.color_unsent = c.account.is_some() && !c.read_only;
         }
+        self.save_calendars();
+    }
+
+    /// The server has the calendar's colour now.
+    pub fn color_sent(&mut self, calendar: &str) {
+        if let Some(c) = self.calendars.iter_mut().find(|c| c.id == calendar) {
+            c.color_unsent = false;
+        }
+        self.save_calendars();
+    }
+
+    /// Forget an account: its calendars and events leave this computer, unsent changes
+    /// included. The server is not touched.
+    pub fn drop_account(&mut self, account: &str) {
+        let cals: Vec<String> = self
+            .calendars
+            .iter()
+            .filter(|c| c.account.as_deref() == Some(account))
+            .map(|c| c.id.clone())
+            .collect();
+        for cal in &cals {
+            self.drop_calendar(cal);
+        }
+        self.book.tombstones.retain(|t| t.account != account);
+        self.save_calendars();
+        self.save_book();
+    }
+
+    fn drop_calendar(&mut self, cal: &str) {
+        let ids: Vec<String> = self.entries.iter().filter(|e| e.calendar == cal).map(|e| e.id.clone()).collect();
+        for id in &ids {
+            self.book.remote.remove(id);
+            self.book.dirty.remove(id);
+        }
+        self.entries.retain(|e| e.calendar != cal);
+        self.book.states.remove(cal);
+        self.book.tombstones.retain(|t| t.calendar != cal);
+        self.calendars.retain(|c| c.id != cal);
+        if let Some(dir) = &self.dir {
+            let _ = fs::remove_dir_all(dir.join("events").join(cal));
+        }
+    }
+
+    // -- changes from a server -----------------------------------------------------------
+    //
+    // These are not undoable and upload nothing.
+
+    /// The account's calendars as the server listed them: new ones are added, gone ones
+    /// dropped with their events, the rest renamed and recoloured (unless pinned).
+    pub fn server_calendars(&mut self, account: &str, listed: &[ServerCalendar]) {
+        for s in listed {
+            let id = remote_calendar_id(account, &s.href);
+            match self.calendars.iter_mut().find(|c| c.id == id) {
+                Some(c) => {
+                    c.name = s.name.clone();
+                    c.read_only = s.read_only;
+                    if !c.color_pinned {
+                        c.color = Tint::from_server(s.color.as_deref(), c.color);
+                    }
+                }
+                None => {
+                    let used = self.calendars.len();
+                    let fallback = Tint::NAMED[used % 5];
+                    self.calendars.push(Calendar {
+                        id,
+                        name: s.name.clone(),
+                        color: Tint::from_server(s.color.as_deref(), fallback),
+                        visible: true,
+                        account: Some(account.to_string()),
+                        href: Some(s.href.clone()),
+                        read_only: s.read_only,
+                        color_pinned: false,
+                        color_unsent: false,
+                    });
+                }
+            }
+        }
+        let gone: Vec<String> = self
+            .calendars
+            .iter()
+            .filter(|c| c.account.as_deref() == Some(account))
+            .filter(|c| !listed.iter().any(|s| c.href.as_deref() == Some(s.href.as_str())))
+            .map(|c| c.id.clone())
+            .collect();
+        for cal in &gone {
+            self.drop_calendar(cal);
+        }
+        self.save_calendars();
+        self.save_book();
+    }
+
+    pub fn sync_state(&self, calendar: &str) -> CalState {
+        self.book.states.get(calendar).cloned().unwrap_or_default()
+    }
+
+    pub fn set_sync_state(&mut self, calendar: &str, state: CalState) {
+        self.book.states.insert(calendar.to_string(), state);
+        self.save_book();
+    }
+
+    /// Where an entry lives on its server, if it has been there.
+    pub fn remote(&self, entry: &str) -> Option<&Remote> {
+        self.book.remote.get(entry)
+    }
+
+    #[cfg(test)]
+    pub fn is_dirty(&self, entry: &str) -> bool {
+        self.book.dirty.contains(entry)
+    }
+
+    pub fn dirty(&self) -> impl Iterator<Item = &Entry> {
+        self.book.dirty.iter().filter_map(|id| self.entry(id))
+    }
+
+    pub fn tombstones(&self, account: &str) -> Vec<Tombstone> {
+        self.book.tombstones.iter().filter(|t| t.account == account).cloned().collect()
+    }
+
+    /// An upload went through. The entry stays dirty if it changed again meanwhile.
+    pub fn uploaded(&mut self, entry: &str, rev: u64, remote: Remote) {
+        if self.entry(entry).is_none() {
+            return;
+        }
+        self.book.remote.insert(entry.to_string(), remote);
+        if self.rev(entry) == rev {
+            self.book.dirty.remove(entry);
+        }
+        self.save_book();
+    }
+
+    /// An upload lost to a newer copy on the server, which the same sync fetches.
+    pub fn lost(&mut self, entry: &str, href: String) {
+        self.book.remote.insert(entry.to_string(), Remote { href, etag: None });
+        self.book.dirty.remove(entry);
+        self.save_book();
+    }
+
+    pub fn has_tombstones(&self) -> bool {
+        !self.book.tombstones.is_empty()
+    }
+
+    /// The server no longer has an entry an upload was for.
+    pub fn gone(&mut self, entry: &str) {
+        if let Some(i) = self.entries.iter().position(|e| e.id == entry) {
+            let e = self.entries.remove(i);
+            self.delete_file(&e);
+        }
+        self.book.remote.remove(entry);
+        self.book.dirty.remove(entry);
+        self.bump(entry);
+        self.save_book();
+    }
+
+    pub fn deleted_upstream(&mut self, tomb: &Tombstone) {
+        self.book.tombstones.retain(|t| !(t.href == tomb.href && t.account == tomb.account));
+        self.save_book();
+    }
+
+    /// A server's copy of the object at `href` in `calendar`, new or changed.
+    pub fn server_put(&mut self, calendar: &str, href: &str, etag: Option<String>, obj: CalendarObject) {
+        let found = self.entry_at(calendar, href);
+        if let Some(id) = &found
+            && self.book.dirty.contains(id) {
+                // Changed here too: the upload goes first, and loses if this is newer.
+                return;
+            }
+        let id = found.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let e = Entry { id: id.clone(), calendar: calendar.to_string(), obj };
+        match self.entries.iter().position(|x| x.id == id) {
+            Some(i) => self.entries[i] = e,
+            None => self.entries.push(e),
+        }
+        self.book.remote.insert(id.clone(), Remote { href: href.to_string(), etag });
+        self.persist(&id);
+        self.bump(&id);
+    }
+
+    pub fn server_delete(&mut self, calendar: &str, href: &str) {
+        if let Some(id) = self.entry_at(calendar, href) {
+            if let Some(i) = self.entries.iter().position(|e| e.id == id) {
+                let e = self.entries.remove(i);
+                self.delete_file(&e);
+            }
+            self.book.remote.remove(&id);
+            self.book.dirty.remove(&id);
+            self.bump(&id);
+        }
+    }
+
+    fn entry_at(&self, calendar: &str, href: &str) -> Option<String> {
+        self.book
+            .remote
+            .iter()
+            .find(|(id, r)| r.href == href && self.entry(id).is_some_and(|e| e.calendar == calendar))
+            .map(|(id, _)| id.clone())
+    }
+
+    pub fn flush_book(&self) {
+        self.save_book();
     }
 
     // -- disk -------------------------------------------------------------------------
 
     fn path_of(&self, e: &Entry) -> Option<PathBuf> {
-        Some(
-            self.dir
-                .as_ref()?
-                .join("events")
-                .join(&e.calendar)
-                .join(format!("{}.ics", e.id)),
-        )
+        Some(self.dir.as_ref()?.join("events").join(&e.calendar).join(format!("{}.ics", e.id)))
+    }
+
+    fn delete_file(&self, e: &Entry) {
+        if let Some(p) = self.path_of(e) {
+            let _ = fs::remove_file(p);
+        }
     }
 
     fn persist(&self, entry: &str) {
@@ -366,31 +656,61 @@ impl Store {
         let Some(path) = self.path_of(e) else {
             return;
         };
-        let write = || -> io::Result<()> {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let tmp = path.with_extension("ics.tmp");
-            fs::write(&tmp, e.obj.to_ics())?;
-            fs::rename(&tmp, &path)
-        };
-        if let Err(err) = write() {
+        if let Err(err) = write_atomic(&path, &e.obj.to_ics()) {
             eprintln!("icedcal: could not save {}: {err}", path.display());
         }
     }
 
-    fn save_calendars(&self) -> io::Result<()> {
+    fn save_calendars(&self) {
         let Some(dir) = &self.dir else {
-            return Ok(());
+            return;
         };
-        let json = serde_json::to_string_pretty(&self.calendars).map_err(io::Error::other)?;
-        fs::write(dir.join("calendars.json"), json)
+        let res = serde_json::to_string_pretty(&self.calendars)
+            .map_err(io::Error::other)
+            .and_then(|json| write_atomic(&dir.join("calendars.json"), &json));
+        if let Err(e) = res {
+            eprintln!("icedcal: could not save calendars: {e}");
+        }
     }
+
+    fn save_book(&self) {
+        let Some(dir) = &self.dir else {
+            return;
+        };
+        let res = serde_json::to_string(&self.book)
+            .map_err(io::Error::other)
+            .and_then(|json| write_atomic(&dir.join("sync.json"), &json));
+        if let Err(e) = res {
+            eprintln!("icedcal: could not save sync state: {e}");
+        }
+    }
+}
+
+fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, text)?;
+    fs::rename(&tmp, path)
+}
+
+/// A calendar from an account gets an id from the account and its address, so it is
+/// the same one each time the server lists it.
+pub fn remote_calendar_id(account: &str, href: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in href.trim_end_matches('/').bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100_0000_01b3);
+    }
+    format!("{}-{:08x}", &account[..account.len().min(8)], h as u32)
 }
 
 fn entry_instances(
     e: &Entry,
-    color: CalColor,
+    color: Tint,
     from: NaiveDate,
     to: NaiveDate,
     tz: Tz,
@@ -486,7 +806,13 @@ impl Change {
 
     /// Apply to an item (the occurrence as the editor sees it).
     pub fn apply_to(&self, item: &mut Item, tz: Tz) {
-        let opt = |s: &String| if s.trim().is_empty() { None } else { Some(s.clone()) };
+        let opt = |s: &String| {
+            if s.trim().is_empty() {
+                None
+            } else {
+                Some(s.clone())
+            }
+        };
         if let Some(t) = &self.title {
             item.set_summary(opt(t).as_deref());
         }
@@ -503,7 +829,12 @@ impl Change {
             item.set_start(Some(ical_of(s, all_day, old_start.as_ref(), tz)));
         }
         if let Some(e) = self.end {
-            item.set_end(Some(ical_of(e, all_day, old_end.as_ref().or(old_start.as_ref()), tz)));
+            item.set_end(Some(ical_of(
+                e,
+                all_day,
+                old_end.as_ref().or(old_start.as_ref()),
+                tz,
+            )));
         }
         if let Some(rule) = &self.rule {
             match (rule, item.start()) {
@@ -526,7 +857,11 @@ pub fn new_object(
     tz: Tz,
 ) -> CalendarObject {
     let mut item = if all_day {
-        Item::new_all_day_event(title, start.date(), add_days(end.date(), -1).max(start.date()))
+        Item::new_all_day_event(
+            title,
+            start.date(),
+            add_days(end.date(), -1).max(start.date()),
+        )
     } else {
         Item::new_event(title, IcalTime::zoned(start, tz), IcalTime::zoned(end, tz))
     };
@@ -568,21 +903,89 @@ mod tests {
 
         let mut store = Store::open(&dir).unwrap();
         assert_eq!(store.calendars.len(), 2);
-        let before = store.entries.clone();
-        let obj = new_object("Dentist", dt("2026-12-14 16:00"), dt("2026-12-14 16:45"), false, "", "", None, tz);
+        store.begin();
+        let obj = new_object(
+            "Dentist",
+            dt("2026-12-14 16:00"),
+            dt("2026-12-14 16:45"),
+            false,
+            "",
+            "",
+            None,
+            tz,
+        );
         store.add("personal", obj);
-        let lunch = new_object("Lunch", dt("2026-12-14 12:00"), dt("2026-12-14 13:00"), false, "", "", None, tz);
+        let lunch = new_object(
+            "Lunch",
+            dt("2026-12-14 12:00"),
+            dt("2026-12-14 13:00"),
+            false,
+            "",
+            "",
+            None,
+            tz,
+        );
         store.add("work", lunch);
         assert_eq!(count(&store), 2);
 
         let reopened = Store::open(&dir).unwrap();
-        let mut titles: Vec<String> = reopened.instances(day, crate::dates::add_days(day, 1), tz).into_iter().map(|i| i.title).collect();
+        let mut titles: Vec<String> = reopened
+            .instances(day, crate::dates::add_days(day, 1), tz)
+            .into_iter()
+            .map(|i| i.title)
+            .collect();
         titles.sort();
         assert_eq!(titles, ["Dentist", "Lunch"]);
 
-        store.restore(before);
+        let changes = store.end();
+        store.revert(changes);
         assert_eq!(count(&store), 0);
         assert_eq!(count(&Store::open(&dir).unwrap()), 0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What an account has to upload follows every kind of change, undo included,
+    /// and changes from the server are neither uploaded nor undone.
+    #[test]
+    fn uploads_follow_changes() {
+        let tz: Tz = "Europe/Berlin".parse().unwrap();
+        let acc = "0123456789abcdef";
+        let mut store = Store::in_memory(vec![Calendar::local("here", "Here", Tint::Named(CalColor::Green))], Vec::new());
+        let listed = [ServerCalendar { href: "/dav/cal/".into(), name: "Cal".into(), color: Some("#ff8800".into()), read_only: false }];
+        store.server_calendars(acc, &listed);
+        let cal = remote_calendar_id(acc, "/dav/cal/");
+        assert_eq!(store.calendar(&cal).unwrap().color, Tint::Rgb(crate::theme::Rgba::new(255, 136, 0, 1.0)));
+        let obj = || new_object("Gym", dt("2026-12-14 18:00"), dt("2026-12-14 19:00"), false, "", "", None, tz);
+
+        // A new event goes up; once it has, it is clean.
+        let id = store.add(&cal, obj());
+        assert_eq!(store.accounts_to_push(), [acc]);
+        let rev = store.rev(&id);
+        store.uploaded(&id, rev, Remote { href: "/dav/cal/gym.ics".into(), etag: Some("e1".into()) });
+        assert!(store.accounts_to_push().is_empty());
+
+        // Deleting leaves a tombstone; undoing before it goes up revives the server copy.
+        store.begin();
+        store.remove(&id);
+        let changes = store.end();
+        assert_eq!(store.tombstones(acc).len(), 1);
+        store.revert(changes);
+        assert!(store.tombstones(acc).is_empty());
+        assert_eq!(store.remote(&id).unwrap().etag.as_deref(), Some("e1"));
+        assert!(store.is_dirty(&id));
+
+        // Moving to a calendar on this computer deletes it upstream.
+        store.move_to(&id, "here");
+        assert_eq!(store.tombstones(acc)[0].href, "/dav/cal/gym.ics");
+        assert!(!store.is_dirty(&id));
+
+        // A server's change is not an upload, and the server dropping the calendar
+        // takes its events along.
+        store.server_put(&cal, "/dav/cal/run.ics", Some("e9".into()), obj());
+        assert_eq!(store.entries.iter().filter(|e| e.calendar == cal).count(), 1);
+        assert!(store.dirty().next().is_none());
+        store.server_calendars(acc, &[]);
+        assert!(store.calendar(&cal).is_none());
+        assert!(store.entries.iter().all(|e| e.calendar == "here"));
     }
 }

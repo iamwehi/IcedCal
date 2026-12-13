@@ -376,3 +376,13 @@ async fn writes_are_conditional() {
     assert!(first_put.contains("BEGIN:VTIMEZONE"));
     assert!(first_put.contains("RRULE:FREQ=WEEKLY"));
 }
+
+/// Nothing listening is a network error, not "no CalDAV here".
+#[tokio::test]
+async fn discover_reports_an_unreachable_server() {
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = Url::parse(&format!("http://{}/", free.local_addr().unwrap())).unwrap();
+    drop(free);
+    let client = CalDavClient::new(Credentials::None).unwrap();
+    assert!(matches!(client.discover(&url).await, Err(Error::Http(_))));
+}

@@ -6,6 +6,9 @@
 //! ```
 
 mod app;
+mod app_sync;
+mod colors;
+mod config;
 mod dates;
 mod editor;
 mod layout;
@@ -14,8 +17,10 @@ mod paint;
 mod rules;
 mod seed;
 mod settings;
+mod settings_ui;
 mod snapshot;
 mod store;
+mod sync;
 mod style;
 mod theme;
 mod timegrid;
@@ -45,11 +50,30 @@ fn data_dir() -> Option<PathBuf> {
         .or_else(|| dirs::data_dir().map(|d| d.join("IcedCal")))
 }
 
+/// `config.toml`: `ICEDCAL_CONFIG` if set; beside the data when `ICEDCAL_DATA_DIR` is
+/// set (so a test setup stays in one place); else the platform's config directory.
+fn config_path() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("ICEDCAL_CONFIG") {
+        return Some(PathBuf::from(p));
+    }
+    if let Some(d) = std::env::var_os("ICEDCAL_DATA_DIR") {
+        return Some(PathBuf::from(d).join("config.toml"));
+    }
+    dirs::config_dir().map(|d| d.join("IcedCal").join("config.toml"))
+}
+
 fn main() -> iced::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("usage: icedcal [--demo]\n\n  --demo   show a sample week in memory; nothing is saved\n\nData lives in {} (set ICEDCAL_DATA_DIR to change it).",
-            data_dir().map(|d| d.display().to_string()).unwrap_or_else(|| "nowhere".into()));
+        println!(
+            "usage: icedcal [--demo]\n\n  --demo   show a sample week in memory; nothing is saved\n\nSettings and accounts: {} (ICEDCAL_CONFIG)\nData: {} (ICEDCAL_DATA_DIR)",
+            config_path()
+                .map(|d| d.display().to_string())
+                .unwrap_or_else(|| "nowhere".into()),
+            data_dir()
+                .map(|d| d.display().to_string())
+                .unwrap_or_else(|| "nowhere".into())
+        );
         return Ok(());
     }
     let demo = args.iter().any(|a| a == "--demo");
@@ -57,7 +81,11 @@ fn main() -> iced::Result {
 
     let (store, dir, settings) = if demo {
         let today = chrono::Utc::now().with_timezone(&tz).date_naive();
-        (Store::in_memory(seed::calendars(), seed::entries(today, tz)), None, Settings::default())
+        (
+            Store::in_memory(seed::calendars(), seed::entries(today, tz)),
+            None,
+            Settings::default(),
+        )
     } else {
         let dir = data_dir().expect("no data directory on this system; set ICEDCAL_DATA_DIR");
         let store = match Store::open(&dir) {
@@ -71,10 +99,17 @@ fn main() -> iced::Result {
         (store, Some(dir), settings)
     };
 
-    let boot = move || App::new(store.clone(), dir.clone(), settings.clone(), tz);
+    // The demo reads config.toml for its themes, and keeps any change in memory.
+    let config = match (demo, config_path()) {
+        (false, Some(path)) => config::ConfigFile::on_disk(path),
+        (_, path) => config::ConfigFile::in_memory(path.as_deref()),
+    };
+    let boot = move || App::new(store.clone(), dir.clone(), settings.clone(), tz, config.clone());
     let app = iced::application(boot, App::update, App::view);
     // Fonts go in before the first text is laid out; see `style::font_faces`.
-    let app = style::font_faces().into_iter().fold(app, |app, face| app.font(face));
+    let app = style::font_faces()
+        .into_iter()
+        .fold(app, |app, face| app.font(face));
     app.title(|_: &App| String::from("IcedCal"))
         .theme(|a: &App| app_theme(a))
         .subscription(App::subscription)
@@ -93,7 +128,7 @@ fn app_theme(a: &App) -> iced::Theme {
     let p = a.palette();
     let c = style::c;
     iced::Theme::custom(
-        a.theme.label().to_string(),
+        a.config.theme_name(&a.theme),
         iced::theme::Palette {
             background: c(p.surface),
             text: c(p.text),

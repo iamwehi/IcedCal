@@ -104,9 +104,9 @@ pub fn pack_lanes(items: &[(usize, usize)]) -> (Vec<usize>, usize) {
     for &(c0, c1) in items {
         let lane = (0..)
             .find(|&l| {
-                lanes
-                    .get(l)
-                    .is_none_or(|row: &Vec<(usize, usize)>| !row.iter().any(|&(a, b)| a <= c1 && b >= c0))
+                lanes.get(l).is_none_or(|row: &Vec<(usize, usize)>| {
+                    !row.iter().any(|&(a, b)| a <= c1 && b >= c0)
+                })
             })
             .unwrap();
         if lane == lanes.len() {

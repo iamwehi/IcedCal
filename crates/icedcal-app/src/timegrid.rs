@@ -15,7 +15,10 @@ use iced::border::Radius;
 use iced::widget::canvas::{self, Cache, Event, Frame, Geometry, Program};
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 
-use crate::dates::{add_days, at_minutes, day_diff, fmt_hour, fmt_minutes, fmt_time, minutes_of, start_of_day, wd, WD_LETTER, WD_SHORT};
+use crate::dates::{
+    WD_LETTER, WD_SHORT, add_days, at_minutes, day_diff, fmt_hour, fmt_minutes, fmt_time,
+    minutes_of, start_of_day, wd,
+};
 use crate::layout::{Place, Span, layout_column, pack_lanes};
 use crate::paint::{self, EventLook};
 use crate::store::{Instance, InstanceId};
@@ -66,9 +69,16 @@ pub enum GridMsg {
     /// Scrollbar dragged to this offset.
     ScrollTo(f32),
     /// Ctrl wheel: `dy` in browser-like px, `anchor` measured below the fixed header.
-    HourZoom { dy: f32, anchor: f32 },
+    HourZoom {
+        dy: f32,
+        anchor: f32,
+    },
     /// Ctrl Shift wheel over `day`, at `frac` of the width.
-    DayZoom { dir: i32, day: NaiveDate, frac: f32 },
+    DayZoom {
+        dir: i32,
+        day: NaiveDate,
+        frac: f32,
+    },
     DayClick(NaiveDate),
 }
 
@@ -138,7 +148,10 @@ impl Geo {
         self.head + minutes / 60.0 * self.hour_h - self.scroll
     }
     fn body(&self) -> Rectangle {
-        Rectangle::new(Point::new(0.0, self.head), Size::new(self.w, (self.h - self.head).max(0.0)))
+        Rectangle::new(
+            Point::new(0.0, self.head),
+            Size::new(self.w, (self.h - self.head).max(0.0)),
+        )
     }
     fn content_h(&self) -> f32 {
         24.0 * self.hour_h
@@ -189,9 +202,19 @@ impl<'a> TimeGrid<'a> {
             } else {
                 for (i, d) in days.iter().enumerate() {
                     let (d0, d1) = (start_of_day(*d), start_of_day(add_days(*d, 1)));
-                    if inst.start < d1 && (inst.end > d0 || (inst.end == inst.start && inst.start >= d0)) {
-                        let s = if inst.start < d0 { 0.0 } else { minutes_of(inst.start) as f32 };
-                        let e = if inst.end >= d1 { 1440.0 } else { minutes_of(inst.end) as f32 };
+                    if inst.start < d1
+                        && (inst.end > d0 || (inst.end == inst.start && inst.start >= d0))
+                    {
+                        let s = if inst.start < d0 {
+                            0.0
+                        } else {
+                            minutes_of(inst.start) as f32
+                        };
+                        let e = if inst.end >= d1 {
+                            1440.0
+                        } else {
+                            minutes_of(inst.end) as f32
+                        };
                         per_day[i].push((idx, s, e.max(s + 1.0), inst.start < d0, inst.end > d1));
                     }
                 }
@@ -208,7 +231,15 @@ impl<'a> TimeGrid<'a> {
             let spans: Vec<Span> = list.iter().map(|&(_, s, e, _, _)| Span { s, e }).collect();
             let places = layout_column(&spans, min_len);
             for ((idx, s, e, before, after), place) in list.into_iter().zip(places) {
-                segs.push(Seg { idx, col, s, e, before, after, place });
+                segs.push(Seg {
+                    idx,
+                    col,
+                    s,
+                    e,
+                    before,
+                    after,
+                    place,
+                });
             }
         }
         TimeGrid {
@@ -279,7 +310,14 @@ impl<'a> TimeGrid<'a> {
             })
     }
 
-    fn look<'b>(&self, inst: &'b Instance, time: &'b str, short: &'b str, before: bool, after: bool) -> EventLook<'b> {
+    fn look<'b>(
+        &self,
+        inst: &'b Instance,
+        time: &'b str,
+        short: &'b str,
+        before: bool,
+        after: bool,
+    ) -> EventLook<'b> {
         EventLook {
             title: &inst.title,
             time,
@@ -314,11 +352,21 @@ impl<'a> TimeGrid<'a> {
         paint::clip(f, body, |f| {
             for (i, d) in self.days.iter().enumerate() {
                 if wd(*d) >= 5 {
-                    f.fill_rectangle(Point::new(g.col_x(i), body.y), Size::new(g.col_w, body.height), sunken);
+                    f.fill_rectangle(
+                        Point::new(g.col_x(i), body.y),
+                        Size::new(g.col_w, body.height),
+                        sunken,
+                    );
                 }
             }
             // Lines: hours, then half and quarter hours as the height allows.
-            let step = if g.hour_h >= 96.0 { 15 } else if g.hour_h >= 40.0 { 30 } else { 60 };
+            let step = if g.hour_h >= 96.0 {
+                15
+            } else if g.hour_h >= 40.0 {
+                30
+            } else {
+                60
+            };
             let first = ((g.scroll / g.hour_h * 60.0) as i64 / step - 1).max(0) * step;
             let mut m = first;
             while m <= 1440 {
@@ -326,12 +374,20 @@ impl<'a> TimeGrid<'a> {
                 if y > g.h {
                     break;
                 }
-                let color = if m % 60 == 0 { c(p.line) } else { c(p.line_faint) };
+                let color = if m % 60 == 0 {
+                    c(p.line)
+                } else {
+                    c(p.line_faint)
+                };
                 paint::hline(f, GUTTER, g.w, y, color);
                 m += step;
             }
             for i in 0..g.n {
-                let color = if self.is_week_start(i) { c(p.line_strong) } else { c(p.line) };
+                let color = if self.is_week_start(i) {
+                    c(p.line_strong)
+                } else {
+                    c(p.line)
+                };
                 paint::vline(f, g.col_x(i), body.y, g.h, color);
             }
 
@@ -354,15 +410,34 @@ impl<'a> TimeGrid<'a> {
                     continue;
                 }
                 if hr > 0 && hr % label_every == 0 && !covered(y) {
-                    paint::text_aligned(f, fmt_hour(hr, self.h24), Point::new(GUTTER - 8.0, y), ts::TIME, muted, Alignment::Right, Vertical::Center);
+                    paint::text_aligned(
+                        f,
+                        fmt_hour(hr, self.h24),
+                        Point::new(GUTTER - 8.0, y),
+                        ts::TIME,
+                        muted,
+                        Alignment::Right,
+                        Vertical::Center,
+                    );
                 }
                 for sm in sub {
                     let ys = g.y_of(hr as f32 * 60.0 + *sm as f32);
                     if covered(ys) {
                         continue;
                     }
-                    let st = TextStyle { weight: 400, ..ts::TIME };
-                    paint::text_aligned(f, format!(":{sm:02}"), Point::new(GUTTER - 8.0, ys), st, muted, Alignment::Right, Vertical::Center);
+                    let st = TextStyle {
+                        weight: 400,
+                        ..ts::TIME
+                    };
+                    paint::text_aligned(
+                        f,
+                        format!(":{sm:02}"),
+                        Point::new(GUTTER - 8.0, ys),
+                        st,
+                        muted,
+                        Alignment::Right,
+                        Vertical::Center,
+                    );
                 }
             }
 
@@ -378,15 +453,30 @@ impl<'a> TimeGrid<'a> {
             if let Some(i) = today_col {
                 let y = g.y_of(minutes_of(self.now) as f32);
                 let now = c(p.now);
-                f.fill_rectangle(Point::new(g.col_x(i) - 1.0, (y - 1.0).round()), Size::new(g.col_w + 1.0, 2.0), now);
+                f.fill_rectangle(
+                    Point::new(g.col_x(i) - 1.0, (y - 1.0).round()),
+                    Size::new(g.col_w + 1.0, 2.0),
+                    now,
+                );
                 paint::circle(f, Point::new(g.col_x(i) - 1.0, y), 4.0, now);
                 let label = fmt_minutes(minutes_of(self.now), self.h24);
-                let st = TextStyle { weight: 700, ..ts::TIME };
+                let st = TextStyle {
+                    weight: 700,
+                    ..ts::TIME
+                };
                 let w = paint::text_width(&label, st) + 8.0;
                 let r = Rectangle::new(Point::new(GUTTER - 4.0 - w, y - 8.0), Size::new(w, 16.0));
                 paint::rrect(f, r, radius::SM, c(p.cal_red_fill));
                 paint::rrect_inset(f, r, radius::SM, now, 1.0);
-                paint::text_aligned(f, label, Point::new(r.x + w / 2.0, y), st, c(p.text), Alignment::Center, Vertical::Center);
+                paint::text_aligned(
+                    f,
+                    label,
+                    Point::new(r.x + w / 2.0, y),
+                    st,
+                    c(p.text),
+                    Alignment::Center,
+                    Vertical::Center,
+                );
             }
         });
 
@@ -395,19 +485,42 @@ impl<'a> TimeGrid<'a> {
         for (i, d) in self.days.iter().enumerate() {
             self.draw_day_header(f, &g, i, *d, false);
         }
-        let strip = Rectangle::new(Point::new(0.0, DAY_HEAD), Size::new(g.w, g.head - DAY_HEAD - 1.0));
-        paint::text_aligned(f, "all day", Point::new(GUTTER - 8.0, DAY_HEAD + 5.0), ts::CAPTION, c(p.text_muted), Alignment::Right, Vertical::Top);
+        let strip = Rectangle::new(
+            Point::new(0.0, DAY_HEAD),
+            Size::new(g.w, g.head - DAY_HEAD - 1.0),
+        );
+        paint::text_aligned(
+            f,
+            "all day",
+            Point::new(GUTTER - 8.0, DAY_HEAD + 5.0),
+            ts::CAPTION,
+            c(p.text_muted),
+            Alignment::Right,
+            Vertical::Top,
+        );
         for (i, d) in self.days.iter().enumerate() {
             if wd(*d) >= 5 {
-                f.fill_rectangle(Point::new(g.col_x(i), strip.y), Size::new(g.col_w, strip.height), sunken);
+                f.fill_rectangle(
+                    Point::new(g.col_x(i), strip.y),
+                    Size::new(g.col_w, strip.height),
+                    sunken,
+                );
             }
-            let color = if self.is_week_start(i) { c(p.line_strong) } else { c(p.line) };
+            let color = if self.is_week_start(i) {
+                c(p.line_strong)
+            } else {
+                c(p.line)
+            };
             paint::vline(f, g.col_x(i), strip.y, strip.y + strip.height, color);
         }
         for b in &self.bars {
             let inst = &self.instances[b.idx];
             let r = self.bar_rect(&g, b);
-            let time = if inst.all_day { String::new() } else { fmt_time(inst.start, self.h24) };
+            let time = if inst.all_day {
+                String::new()
+            } else {
+                fmt_time(inst.start, self.h24)
+            };
             let mut look = self.look(inst, &time, "", b.before, b.after);
             look.recurring = inst.recurring && g.col_w * (b.c1 - b.c0 + 1) as f32 >= 110.0;
             paint::event_chip(f, p, r, &look, true, false);
@@ -422,8 +535,19 @@ impl<'a> TimeGrid<'a> {
         if g.content_h() > body_h + 0.5 {
             let thumb_h = (body_h * body_h / g.content_h()).max(24.0);
             let t = g.scroll / (g.content_h() - body_h);
-            let r = Rectangle::new(Point::new(g.w - 6.0, g.head + 2.0 + t * (body_h - thumb_h - 4.0)), Size::new(4.0, thumb_h));
-            paint::rrect(f, r, 2.0, Color { a: 0.55, ..c(p.border_control) });
+            let r = Rectangle::new(
+                Point::new(g.w - 6.0, g.head + 2.0 + t * (body_h - thumb_h - 4.0)),
+                Size::new(4.0, thumb_h),
+            );
+            paint::rrect(
+                f,
+                r,
+                2.0,
+                Color {
+                    a: 0.55,
+                    ..c(p.border_control)
+                },
+            );
         }
     }
 
@@ -438,7 +562,12 @@ impl<'a> TimeGrid<'a> {
         let inst = &self.instances[s.idx];
         let time = self.range_text(inst.start, inst.end);
         let short = fmt_time(inst.start, self.h24);
-        paint::event_block(f, self.palette, r, &self.look(inst, &time, &short, s.before, s.after));
+        paint::event_block(
+            f,
+            self.palette,
+            r,
+            &self.look(inst, &time, &short, s.before, s.after),
+        );
     }
 
     fn day_density(&self, g: &Geo) -> u8 {
@@ -460,17 +589,65 @@ impl<'a> TimeGrid<'a> {
         let num = chrono::Datelike::day(&d).to_string();
         let (pill_h, min_w, pad, num_st) = match density {
             2 => (28.0, 32.0, 6.0, ts::DAY_NUMBER),
-            1 => (26.0, 26.0, 3.0, TextStyle { size: 16.0, line_height: 20.0, ..ts::DAY_NUMBER }),
-            _ => (22.0, 22.0, 2.0, TextStyle { size: 13.0, line_height: 16.0, ..ts::DAY_NUMBER }),
+            1 => (
+                26.0,
+                26.0,
+                3.0,
+                TextStyle {
+                    size: 16.0,
+                    line_height: 20.0,
+                    ..ts::DAY_NUMBER
+                },
+            ),
+            _ => (
+                22.0,
+                22.0,
+                2.0,
+                TextStyle {
+                    size: 13.0,
+                    line_height: 16.0,
+                    ..ts::DAY_NUMBER
+                },
+            ),
         };
-        let num_st = if today { TextStyle { weight: 700, ..num_st } } else { num_st };
-        let total = if density == 0 { pill_h } else { 16.0 + 2.0 + pill_h };
+        let num_st = if today {
+            TextStyle {
+                weight: 700,
+                ..num_st
+            }
+        } else {
+            num_st
+        };
+        let total = if density == 0 {
+            pill_h
+        } else {
+            16.0 + 2.0 + pill_h
+        };
         let top = (DAY_HEAD - total) / 2.0;
         if density > 0 {
-            let label = if density == 2 { WD_SHORT[wd(d)] } else { WD_LETTER[wd(d)] };
-            let st = if today { TextStyle { weight: 700, ..ts::LABEL } } else { ts::LABEL };
+            let label = if density == 2 {
+                WD_SHORT[wd(d)]
+            } else {
+                WD_LETTER[wd(d)]
+            };
+            let st = if today {
+                TextStyle {
+                    weight: 700,
+                    ..ts::LABEL
+                }
+            } else {
+                ts::LABEL
+            };
             let color = if today { c(p.text) } else { c(p.text_muted) };
-            paint::text_aligned(f, label, Point::new(cx, top), st, color, Alignment::Center, Vertical::Top);
+            paint::text_aligned(
+                f,
+                label,
+                Point::new(cx, top),
+                st,
+                color,
+                Alignment::Center,
+                Vertical::Top,
+            );
         }
         let pill_y = top + total - pill_h;
         let w = (paint::text_width(&num, num_st) + 2.0 * pad).max(min_w);
@@ -481,7 +658,15 @@ impl<'a> TimeGrid<'a> {
         } else if hovered {
             paint::rrect(f, r, pill_h / 2.0, c(p.fill_hover));
         }
-        paint::text_aligned(f, num, Point::new(cx, pill_y + pill_h / 2.0), num_st, c(p.text), Alignment::Center, Vertical::Center);
+        paint::text_aligned(
+            f,
+            num,
+            Point::new(cx, pill_y + pill_h / 2.0),
+            num_st,
+            c(p.text),
+            Alignment::Center,
+            Vertical::Center,
+        );
     }
 
     fn draw_over(&self, f: &mut Frame, state: &GridState, g: Geo) {
@@ -492,7 +677,11 @@ impl<'a> TimeGrid<'a> {
         // The selected event, lifted. Shapes here are not clipped (see `paint::clip`), so
         // they are cut to the body by hand.
         paint::clip(f, body, |f| {
-            for s in self.segs.iter().filter(|s| Some(&self.instances[s.idx].id) == self.selected) {
+            for s in self
+                .segs
+                .iter()
+                .filter(|s| Some(&self.instances[s.idx].id) == self.selected)
+            {
                 let full = self.seg_rect(&g, s);
                 let Some(r) = full.intersection(&body) else {
                     continue;
@@ -518,14 +707,26 @@ impl<'a> TimeGrid<'a> {
                                 bottom_right: if s.after { 0.0 } else { radius::SM },
                                 bottom_left: if s.after { 0.0 } else { radius::SM },
                             };
-                            paint::rrect_inset(f, r, radius, c(p.cal(self.instances[s.idx].color).1), 1.0);
+                            paint::rrect_inset(
+                                f,
+                                r,
+                                radius,
+                                c(self.instances[s.idx].color.mark(p)),
+                                1.0,
+                            );
                         }
                     });
                 }
                 Some(Target::Chip(id)) => {
                     for b in self.bars.iter().filter(|b| self.instances[b.idx].id == *id) {
                         let r = self.bar_rect(&g, b);
-                        paint::rrect_inset(f, r, radius::SM, c(p.cal(self.instances[b.idx].color).1), 1.0);
+                        paint::rrect_inset(
+                            f,
+                            r,
+                            radius::SM,
+                            c(self.instances[b.idx].color.mark(p)),
+                            1.0,
+                        );
                     }
                 }
                 _ => {}
@@ -533,17 +734,40 @@ impl<'a> TimeGrid<'a> {
         }
 
         // The drag: the original at 35%, and the moving copy lifted.
-        let ghost: Option<(NaiveDateTime, NaiveDateTime, Option<&Instance>, String, bool)> = match preview {
-            Some(pv) => Some((pv.start, pv.end, pv.inst.map(|i| &self.instances[i]), String::new(), false)),
-            None => self.draft.as_ref().map(|d| (d.start, d.end, None, d.title.clone(), d.all_day)),
+        let ghost: Option<(
+            NaiveDateTime,
+            NaiveDateTime,
+            Option<&Instance>,
+            String,
+            bool,
+        )> = match preview {
+            Some(pv) => Some((
+                pv.start,
+                pv.end,
+                pv.inst.map(|i| &self.instances[i]),
+                String::new(),
+                false,
+            )),
+            None => self
+                .draft
+                .as_ref()
+                .map(|d| (d.start, d.end, None, d.title.clone(), d.all_day)),
         };
         let Some((start, end, inst, title, all_day)) = ghost else {
             return;
         };
         if let Some(src) = inst {
             paint::clip(f, body, |f| {
-                for s in self.segs.iter().filter(|s| self.instances[s.idx].id == src.id) {
-                    let ground = if wd(self.days[s.col]) >= 5 { c(p.surface_sunken) } else { c(p.surface) };
+                for s in self
+                    .segs
+                    .iter()
+                    .filter(|s| self.instances[s.idx].id == src.id)
+                {
+                    let ground = if wd(self.days[s.col]) >= 5 {
+                        c(p.surface_sunken)
+                    } else {
+                        c(p.surface)
+                    };
                     if let Some(r) = self.seg_rect(&g, s).intersection(&body) {
                         paint::veil(f, r, ground);
                     }
@@ -558,14 +782,20 @@ impl<'a> TimeGrid<'a> {
         if all_day {
             let c0 = day_diff(self.days[0], start.date()).clamp(0, g.n as i64 - 1) as usize;
             let span = day_diff(start.date(), end.date()).clamp(1, g.n as i64) as usize;
-            let r = Rectangle::new(Point::new(g.col_x(c0) + 2.0, DAY_HEAD + 3.0), Size::new((span as f32 * g.col_w - 5.0).min(g.w - g.col_x(c0) - 3.0), 20.0));
+            let r = Rectangle::new(
+                Point::new(g.col_x(c0) + 2.0, DAY_HEAD + 3.0),
+                Size::new(
+                    (span as f32 * g.col_w - 5.0).min(g.w - g.col_x(c0) - 3.0),
+                    20.0,
+                ),
+            );
             let look = EventLook {
                 title: &title,
                 time: "",
                 time_short: "",
                 location: "",
                 description: "",
-                color: crate::theme::CalColor::Green,
+                color: crate::colors::Tint::Named(crate::theme::CalColor::Green),
                 recurring: false,
                 continues_before: false,
                 continues_after: false,
@@ -582,10 +812,21 @@ impl<'a> TimeGrid<'a> {
                 if !(start < d1 && end > d0) {
                     continue;
                 }
-                let s = if start < d0 { 0.0 } else { minutes_of(start) as f32 };
-                let e = if end >= d1 { 1440.0 } else { minutes_of(end) as f32 };
+                let s = if start < d0 {
+                    0.0
+                } else {
+                    minutes_of(start) as f32
+                };
+                let e = if end >= d1 {
+                    1440.0
+                } else {
+                    minutes_of(end) as f32
+                };
                 let h = ((e - s) / 60.0 * g.hour_h).max(size::EVENT_MIN_H);
-                let r = Rectangle::new(Point::new(g.col_x(i) + 1.0, g.y_of(s)), Size::new(g.col_w - 1.0 - COL_PAD, h));
+                let r = Rectangle::new(
+                    Point::new(g.col_x(i) + 1.0, g.y_of(s)),
+                    Size::new(g.col_w - 1.0 - COL_PAD, h),
+                );
                 let Some(r) = r.intersection(&body) else {
                     continue;
                 };
@@ -595,14 +836,21 @@ impl<'a> TimeGrid<'a> {
                     time_short: &short,
                     location: "",
                     description: "",
-                    color: inst.map(|i| i.color).unwrap_or(crate::theme::CalColor::Green),
+                    color: inst
+                        .map(|i| i.color)
+                        .unwrap_or(crate::colors::Tint::Named(crate::theme::CalColor::Green)),
                     recurring: false,
                     continues_before: start < d0,
                     continues_after: false,
                     ghost: inst.is_none(),
                 };
                 if inst.is_some() {
-                    paint::shadow(f, r, radius::SM, crate::style::shadow_pop(!crate::style::is_light(p)));
+                    paint::shadow(
+                        f,
+                        r,
+                        radius::SM,
+                        crate::style::shadow_pop(!crate::style::is_light(p)),
+                    );
                 }
                 paint::event_block(f, p, r, &look);
             }
@@ -613,7 +861,11 @@ impl<'a> TimeGrid<'a> {
 
     fn hit(&self, g: &Geo, pt: Point) -> Target {
         if pt.y < DAY_HEAD {
-            return if pt.x >= GUTTER { Target::Header(g.col_at(pt.x)) } else { Target::Nothing };
+            return if pt.x >= GUTTER {
+                Target::Header(g.col_at(pt.x))
+            } else {
+                Target::Nothing
+            };
         }
         if pt.y < g.head - 1.0 {
             if pt.x < GUTTER {
@@ -664,7 +916,13 @@ impl<'a> TimeGrid<'a> {
         self.instances.iter().position(|i| i.id == *id)
     }
 
-    fn window_rect(&self, g: &Geo, bounds: Rectangle, id: &InstanceId, at: Point) -> Option<Rectangle> {
+    fn window_rect(
+        &self,
+        g: &Geo,
+        bounds: Rectangle,
+        id: &InstanceId,
+        at: Point,
+    ) -> Option<Rectangle> {
         // The segment under the pointer, else the first.
         let r = self
             .segs
@@ -673,7 +931,10 @@ impl<'a> TimeGrid<'a> {
             .map(|s| self.seg_rect(g, s))
             .find(|r| r.contains(at))
             .or_else(|| self.rect_of(Size::new(g.w, g.h), id))?;
-        Some(Rectangle::new(Point::new(r.x + bounds.x, r.y + bounds.y), r.size()))
+        Some(Rectangle::new(
+            Point::new(r.x + bounds.x, r.y + bounds.y),
+            r.size(),
+        ))
     }
 
     fn preview_at(&self, g: &Geo, press: &Press, pt: Point) -> Option<Preview> {
@@ -691,7 +952,12 @@ impl<'a> TimeGrid<'a> {
                 if start == end {
                     end = start + snap_d;
                 }
-                Some(Preview { mode: Mode::Create, inst: None, start, end })
+                Some(Preview {
+                    mode: Mode::Create,
+                    inst: None,
+                    start,
+                    end,
+                })
             }
             Target::Event(id) => {
                 let idx = self.instance_index(id)?;
@@ -699,17 +965,45 @@ impl<'a> TimeGrid<'a> {
                 let len = inst.end - inst.start;
                 let m = ((raw - press.grab) / snap as f32).round() as i64 * snap;
                 let start = at_minutes(day, m);
-                Some(Preview { mode: Mode::Move, inst: Some(idx), start, end: start + len })
+                Some(Preview {
+                    mode: Mode::Move,
+                    inst: Some(idx),
+                    start,
+                    end: start + len,
+                })
             }
             Target::Handle(id, edge) => {
                 let idx = self.instance_index(id)?;
                 let inst = &self.instances[idx];
                 let at = at_minutes(day, snapped);
                 let (start, end) = match edge {
-                    Edge::End => (inst.start, if at <= inst.start { inst.start + snap_d } else { at }),
-                    Edge::Start => (if at >= inst.end { inst.end - snap_d } else { at }, inst.end),
+                    Edge::End => (
+                        inst.start,
+                        if at <= inst.start {
+                            inst.start + snap_d
+                        } else {
+                            at
+                        },
+                    ),
+                    Edge::Start => (
+                        if at >= inst.end {
+                            inst.end - snap_d
+                        } else {
+                            at
+                        },
+                        inst.end,
+                    ),
                 };
-                Some(Preview { mode: if *edge == Edge::End { Mode::End } else { Mode::Start }, inst: Some(idx), start, end })
+                Some(Preview {
+                    mode: if *edge == Edge::End {
+                        Mode::End
+                    } else {
+                        Mode::Start
+                    },
+                    inst: Some(idx),
+                    start,
+                    end,
+                })
             }
             _ => None,
         }
@@ -739,7 +1033,10 @@ impl Target {
     /// What counts as "the same thing" for a double-press.
     fn same(&self, other: &Target) -> bool {
         match (self, other) {
-            (Target::Event(a) | Target::Handle(a, _) | Target::Chip(a), Target::Event(b) | Target::Handle(b, _) | Target::Chip(b)) => a == b,
+            (
+                Target::Event(a) | Target::Handle(a, _) | Target::Chip(a),
+                Target::Event(b) | Target::Handle(b, _) | Target::Chip(b),
+            ) => a == b,
             (Target::Empty(_), Target::Empty(_)) => true,
             (Target::Strip(a), Target::Strip(b)) | (Target::Header(a), Target::Header(b)) => a == b,
             _ => false,
@@ -807,13 +1104,24 @@ pub struct BaseState {
 impl Program<GridMsg> for Base<'_> {
     type State = BaseState;
 
-    fn draw(&self, state: &BaseState, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(
+        &self,
+        state: &BaseState,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
         if state.rev.get() != self.0.rev {
             state.cache.clear();
             state.rev.set(self.0.rev);
         }
         let g = self.0.geo(bounds.size());
-        vec![state.cache.draw(renderer, bounds.size(), |f| self.0.draw_base(f, g))]
+        vec![
+            state
+                .cache
+                .draw(renderer, bounds.size(), |f| self.0.draw_base(f, g)),
+        ]
     }
 }
 
@@ -831,7 +1139,13 @@ impl<'a> std::ops::Deref for Top<'a> {
 impl Program<GridMsg> for Top<'_> {
     type State = GridState;
 
-    fn update(&self, state: &mut GridState, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<GridMsg>> {
+    fn update(
+        &self,
+        state: &mut GridState,
+        event: &Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<canvas::Action<GridMsg>> {
         let g = self.geo(bounds.size());
         let local = |p: Point| Point::new(p.x - bounds.x, p.y - bounds.y);
         match event {
@@ -839,9 +1153,10 @@ impl Program<GridMsg> for Top<'_> {
                 state.modifiers = *m;
                 None
             }
-            Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. })
-                if state.press.is_some() =>
-            {
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                ..
+            }) if state.press.is_some() => {
                 // Esc during a drag puts the event back.
                 state.press = None;
                 state.preview = None;
@@ -861,10 +1176,19 @@ impl Program<GridMsg> for Top<'_> {
                         state.day_acc = 0.0;
                         let x = (pos.x - GUTTER).clamp(0.0, g.w - GUTTER - 1.0);
                         let day = self.days[g.col_at(pos.x.max(GUTTER))];
-                        return Some(canvas::Action::publish(GridMsg::DayZoom { dir, day, frac: x / (g.w - GUTTER) }).and_capture());
+                        return Some(
+                            canvas::Action::publish(GridMsg::DayZoom {
+                                dir,
+                                day,
+                                frac: x / (g.w - GUTTER),
+                            })
+                            .and_capture(),
+                        );
                     }
                     let anchor = (pos.y - g.head).max(0.0);
-                    return Some(canvas::Action::publish(GridMsg::HourZoom { dy, anchor }).and_capture());
+                    return Some(
+                        canvas::Action::publish(GridMsg::HourZoom { dy, anchor }).and_capture(),
+                    );
                 }
                 Some(canvas::Action::publish(GridMsg::Scroll(dy)).and_capture())
             }
@@ -883,8 +1207,14 @@ impl Program<GridMsg> for Top<'_> {
                 };
                 let body_h = g.h - g.head;
                 let thumb_h = (body_h * body_h / g.content_h()).max(24.0);
-                let thumb_y = g.head + 2.0 + g.scroll / (g.content_h() - body_h).max(1.0) * (body_h - thumb_h - 4.0);
-                let thumb_grab = if (thumb_y..thumb_y + thumb_h).contains(&pt.y) { pt.y - thumb_y } else { thumb_h / 2.0 };
+                let thumb_y = g.head
+                    + 2.0
+                    + g.scroll / (g.content_h() - body_h).max(1.0) * (body_h - thumb_h - 4.0);
+                let thumb_grab = if (thumb_y..thumb_y + thumb_h).contains(&pt.y) {
+                    pt.y - thumb_y
+                } else {
+                    thumb_h / 2.0
+                };
                 state.press = Some(Press {
                     at: pt,
                     target: target.clone(),
@@ -933,39 +1263,70 @@ impl Program<GridMsg> for Top<'_> {
                 if press.moved {
                     let pv = preview?;
                     let msg = match pv.mode {
-                        Mode::Create => GridMsg::Create { start: pv.start, end: pv.end, all_day: false },
+                        Mode::Create => GridMsg::Create {
+                            start: pv.start,
+                            end: pv.end,
+                            all_day: false,
+                        },
                         _ => {
                             let inst = &self.instances[pv.inst?];
                             if pv.start == inst.start && pv.end == inst.end {
                                 return Some(canvas::Action::request_redraw());
                             }
-                            GridMsg::Change { id: inst.id.clone(), start: pv.start, end: pv.end }
+                            GridMsg::Change {
+                                id: inst.id.clone(),
+                                start: pv.start,
+                                end: pv.end,
+                            }
                         }
                     };
                     return Some(canvas::Action::publish(msg).and_capture());
                 }
                 let now = Instant::now();
                 let twice = state.last_up.as_ref().is_some_and(|(t, target, at)| {
-                    now.duration_since(*t) < Duration::from_millis(DOUBLE_MS) && target.same(&press.target) && at.distance(pt) < DOUBLE_PX
+                    now.duration_since(*t) < Duration::from_millis(DOUBLE_MS)
+                        && target.same(&press.target)
+                        && at.distance(pt) < DOUBLE_PX
                 });
-                state.last_up = if twice { None } else { Some((now, press.target.clone(), pt)) };
+                state.last_up = if twice {
+                    None
+                } else {
+                    Some((now, press.target.clone(), pt))
+                };
                 let msg = match (&press.target, twice) {
-                    (Target::Event(id) | Target::Handle(id, _) | Target::Chip(id), true) => GridMsg::Open(id.clone()),
-                    (Target::Event(id) | Target::Handle(id, _), false) => GridMsg::Select(Some(id.clone()), self.window_rect(&g, bounds, id, pt)),
+                    (Target::Event(id) | Target::Handle(id, _) | Target::Chip(id), true) => {
+                        GridMsg::Open(id.clone())
+                    }
+                    (Target::Event(id) | Target::Handle(id, _), false) => {
+                        GridMsg::Select(Some(id.clone()), self.window_rect(&g, bounds, id, pt))
+                    }
                     (Target::Chip(id), false) => {
-                        let r = self.bars.iter().find(|b| self.instances[b.idx].id == *id).map(|b| {
-                            let r = self.bar_rect(&g, b);
-                            Rectangle::new(Point::new(r.x + bounds.x, r.y + bounds.y), r.size())
-                        });
+                        let r = self
+                            .bars
+                            .iter()
+                            .find(|b| self.instances[b.idx].id == *id)
+                            .map(|b| {
+                                let r = self.bar_rect(&g, b);
+                                Rectangle::new(Point::new(r.x + bounds.x, r.y + bounds.y), r.size())
+                            });
                         GridMsg::Select(Some(id.clone()), r)
                     }
                     (Target::Empty(col), true) => {
-                        let start = at_minutes(self.days[*col], (press.raw / 30.0).floor() as i64 * 30);
-                        GridMsg::Create { start, end: start + chrono::Duration::minutes(60), all_day: false }
+                        let start =
+                            at_minutes(self.days[*col], (press.raw / 30.0).floor() as i64 * 30);
+                        GridMsg::Create {
+                            start,
+                            end: start + chrono::Duration::minutes(60),
+                            all_day: false,
+                        }
                     }
                     (Target::Strip(col), true) => {
                         let d = self.days[*col];
-                        GridMsg::Create { start: start_of_day(d), end: start_of_day(add_days(d, 1)), all_day: true }
+                        GridMsg::Create {
+                            start: start_of_day(d),
+                            end: start_of_day(add_days(d, 1)),
+                            all_day: true,
+                        }
                     }
                     (Target::Empty(_) | Target::Strip(_), false) => GridMsg::Select(None, None),
                     (Target::Header(col), _) => GridMsg::DayClick(self.days[*col]),
@@ -981,14 +1342,26 @@ impl Program<GridMsg> for Top<'_> {
         }
     }
 
-    fn draw(&self, state: &GridState, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(
+        &self,
+        state: &GridState,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
         let g = self.geo(bounds.size());
         let mut over = Frame::new(renderer, bounds.size());
         self.draw_over(&mut over, state, g);
         vec![over.into_geometry()]
     }
 
-    fn mouse_interaction(&self, state: &GridState, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+    fn mouse_interaction(
+        &self,
+        state: &GridState,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
         if let Some(pv) = &state.preview {
             return match pv.mode {
                 Mode::Move => mouse::Interaction::Grabbing,
@@ -1000,7 +1373,9 @@ impl Program<GridMsg> for Top<'_> {
         }
         match &state.hover {
             Some(Target::Handle(..)) => mouse::Interaction::ResizingVertically,
-            Some(Target::Event(_) | Target::Chip(_) | Target::Header(_)) => mouse::Interaction::Pointer,
+            Some(Target::Event(_) | Target::Chip(_) | Target::Header(_)) => {
+                mouse::Interaction::Pointer
+            }
             _ => mouse::Interaction::default(),
         }
     }
