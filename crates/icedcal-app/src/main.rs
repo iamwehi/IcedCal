@@ -22,9 +22,9 @@ mod settings;
 mod settings_ui;
 mod snapshot;
 mod store;
-mod tasks;
-mod sync;
 mod style;
+mod sync;
+mod tasks;
 mod theme;
 mod timegrid;
 #[cfg(test)]
@@ -107,7 +107,15 @@ fn main() -> iced::Result {
         (false, Some(path)) => config::ConfigFile::on_disk(path),
         (_, path) => config::ConfigFile::in_memory(path.as_deref()),
     };
-    let boot = move || App::new(store.clone(), dir.clone(), settings.clone(), tz, config.clone());
+    let boot = move || {
+        App::new(
+            store.clone(),
+            dir.clone(),
+            settings.clone(),
+            tz,
+            config.clone(),
+        )
+    };
     let app = iced::application(boot, App::update, App::view);
     // Fonts go in before the first text is laid out; see `style::font_faces`.
     let app = style::font_faces()

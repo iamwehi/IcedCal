@@ -71,7 +71,10 @@ pub enum Reminder {
 
 impl Reminder {
     pub fn minutes_before(n: u32) -> Self {
-        Reminder::Before { amount: n, unit: Unit::Minutes }
+        Reminder::Before {
+            amount: n,
+            unit: Unit::Minutes,
+        }
     }
 
     /// Read an alarm, for an all-day item or a timed one, counting from `edge`.
@@ -93,7 +96,10 @@ impl Reminder {
             if days < 0 || rest % 60 != 0 {
                 return kept();
             }
-            return Reminder::DayAt { days: days as u32, minutes: (rest / 60) as u32 };
+            return Reminder::DayAt {
+                days: days as u32,
+                minutes: (rest / 60) as u32,
+            };
         }
         if o > 0 {
             return kept();
@@ -104,7 +110,10 @@ impl Reminder {
         }
         // The largest unit that divides it exactly: 120 minutes reads as 2 hours.
         match Unit::ALL.iter().rev().find(|u| s % u.seconds() == 0) {
-            Some(&unit) => Reminder::Before { amount: (s / unit.seconds()) as u32, unit },
+            Some(&unit) => Reminder::Before {
+                amount: (s / unit.seconds()) as u32,
+                unit,
+            },
             None => kept(),
         }
     }
@@ -113,7 +122,10 @@ impl Reminder {
         let offset = match self {
             Reminder::Before { amount, unit } => {
                 let n = *amount;
-                let mut d = IcalDuration { negative: n > 0, ..Default::default() };
+                let mut d = IcalDuration {
+                    negative: n > 0,
+                    ..Default::default()
+                };
                 match unit {
                     Unit::Minutes => d.minutes = n,
                     Unit::Hours => d.hours = n,
@@ -122,10 +134,15 @@ impl Reminder {
                 }
                 d
             }
-            Reminder::DayAt { days, minutes } => signed(-(*days as i64) * DAY + *minutes as i64 * 60),
+            Reminder::DayAt { days, minutes } => {
+                signed(-(*days as i64) * DAY + *minutes as i64 * 60)
+            }
             Reminder::Kept(a) => return a.trigger(),
         };
-        Some(Trigger::Relative { offset, related: edge })
+        Some(Trigger::Relative {
+            offset,
+            related: edge,
+        })
     }
 
     /// The alarm to save. An unchanged reminder gives back `original` untouched; a
@@ -152,12 +169,21 @@ impl Reminder {
             (Reminder::Before { amount, unit }, true) => {
                 let s = *amount as i64 * unit.seconds();
                 // Less than a day before becomes 09:00 on the day.
-                Reminder::DayAt { days: (s / DAY) as u32, minutes: 9 * 60 }
+                Reminder::DayAt {
+                    days: (s / DAY) as u32,
+                    minutes: 9 * 60,
+                }
             }
             (Reminder::DayAt { days, .. }, false) => match days {
                 0 => Reminder::minutes_before(15),
-                d if d % 7 == 0 => Reminder::Before { amount: d / 7, unit: Unit::Weeks },
-                d => Reminder::Before { amount: *d, unit: Unit::Days },
+                d if d % 7 == 0 => Reminder::Before {
+                    amount: d / 7,
+                    unit: Unit::Weeks,
+                },
+                d => Reminder::Before {
+                    amount: *d,
+                    unit: Unit::Days,
+                },
             },
             _ => self.clone(),
         }
@@ -169,7 +195,11 @@ impl Reminder {
             Reminder::Before { amount: 0, .. } => "At the start".into(),
             Reminder::Before { amount, unit } => format!("{amount} {} before", unit.word(*amount)),
             Reminder::DayAt { days, minutes } => {
-                format!("{} at {}", days_phrase(*days), fmt_minutes(*minutes as i64, h24))
+                format!(
+                    "{} at {}",
+                    days_phrase(*days),
+                    fmt_minutes(*minutes as i64, h24)
+                )
             }
             Reminder::Kept(a) => describe_alarm(a, h24, tz),
         }
@@ -223,7 +253,11 @@ pub fn describe_alarm(a: &Alarm, h24: bool, tz: Tz) -> String {
         None => return "A reminder IcedCal cannot read".into(),
         Some(Trigger::Absolute(at)) => {
             let local = local_of(&icedcal_core::IcalTime::Utc(at), tz);
-            format!("at {} {}", fmt_date(local.date()), crate::dates::fmt_time(local, h24))
+            format!(
+                "at {} {}",
+                fmt_date(local.date()),
+                crate::dates::fmt_time(local, h24)
+            )
         }
         Some(Trigger::Relative { offset, related }) => {
             let edge = match related {
@@ -233,7 +267,11 @@ pub fn describe_alarm(a: &Alarm, h24: bool, tz: Tz) -> String {
             if offset.is_zero() {
                 format!("at {edge}")
             } else {
-                format!("{} {} {edge}", span(&offset), if offset.negative { "before" } else { "after" })
+                format!(
+                    "{} {} {edge}",
+                    span(&offset),
+                    if offset.negative { "before" } else { "after" }
+                )
             }
         }
     };
@@ -245,7 +283,10 @@ pub fn describe_alarm(a: &Alarm, h24: bool, tz: Tz) -> String {
     };
     let text = format!("{what}{when}");
     let mut chars = text.chars();
-    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 // -- defaults, as config.toml writes them -----------------------------------------------
@@ -263,13 +304,21 @@ pub struct Defaults {
 
 impl Default for Defaults {
     fn default() -> Self {
-        Defaults { notify: true, timed: Some(Reminder::minutes_before(15)), all_day: None }
+        Defaults {
+            notify: true,
+            timed: Some(Reminder::minutes_before(15)),
+            all_day: None,
+        }
     }
 }
 
 impl Defaults {
     pub fn for_event(&self, all_day: bool) -> Option<&Reminder> {
-        if all_day { self.all_day.as_ref() } else { self.timed.as_ref() }
+        if all_day {
+            self.all_day.as_ref()
+        } else {
+            self.timed.as_ref()
+        }
     }
 }
 
@@ -279,7 +328,8 @@ pub fn parse_timed(s: &str) -> Result<Option<Reminder>, String> {
     if t == "none" {
         return Ok(None);
     }
-    let bad = || format!("\"{s}\" should be \"none\" or a length like \"10m\", \"1h\", \"1d\" or \"1w\"");
+    let bad =
+        || format!("\"{s}\" should be \"none\" or a length like \"10m\", \"1h\", \"1d\" or \"1w\"");
     let unit = match t.chars().last() {
         Some('m') => Unit::Minutes,
         Some('h') => Unit::Hours,
@@ -300,7 +350,11 @@ pub fn parse_all_day(s: &str) -> Result<Option<Reminder>, String> {
     if t == "none" {
         return Ok(None);
     }
-    let bad = || format!("\"{s}\" should be \"none\", a time like \"09:00\", or \"1d 09:00\" for a day before");
+    let bad = || {
+        format!(
+            "\"{s}\" should be \"none\", a time like \"09:00\", or \"1d 09:00\" for a day before"
+        )
+    };
     let (days, time) = match t.split_once(char::is_whitespace) {
         Some((d, time)) => {
             let d = d.trim();
@@ -318,7 +372,10 @@ pub fn parse_all_day(s: &str) -> Result<Option<Reminder>, String> {
     if days > 999 {
         return Err(bad());
     }
-    Ok(Some(Reminder::DayAt { days, minutes: minutes as u32 }))
+    Ok(Some(Reminder::DayAt {
+        days,
+        minutes: minutes as u32,
+    }))
 }
 
 /// What [`parse_timed`] / [`parse_all_day`] read back.
@@ -328,7 +385,11 @@ pub fn setting(r: Option<&Reminder>) -> String {
         Some(Reminder::Before { amount, unit }) => format!("{amount}{}", unit.letter()),
         Some(Reminder::DayAt { days: 0, minutes }) => fmt_minutes(*minutes as i64, true),
         Some(Reminder::DayAt { days, minutes }) => {
-            let d = if days % 7 == 0 { format!("{}w", days / 7) } else { format!("{days}d") };
+            let d = if days % 7 == 0 {
+                format!("{}w", days / 7)
+            } else {
+                format!("{days}d")
+            };
             format!("{d} {}", fmt_minutes(*minutes as i64, true))
         }
     }
@@ -342,7 +403,9 @@ mod tests {
         let ics = format!(
             "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART:20260101T090000Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n{trigger}\r\nDESCRIPTION:x\r\nX-OTHER:keep\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
         );
-        icedcal_core::CalendarObject::parse(&ics).unwrap().items[0].alarms().remove(0)
+        icedcal_core::CalendarObject::parse(&ics).unwrap().items[0]
+            .alarms()
+            .remove(0)
     }
 
     #[test]
@@ -350,12 +413,54 @@ mod tests {
         let cases = [
             ("TRIGGER:-PT15M", false, Reminder::minutes_before(15)),
             ("TRIGGER:PT0S", false, Reminder::minutes_before(0)),
-            ("TRIGGER:-PT120M", false, Reminder::Before { amount: 2, unit: Unit::Hours }),
-            ("TRIGGER:-P1D", false, Reminder::Before { amount: 1, unit: Unit::Days }),
-            ("TRIGGER:-P2W", false, Reminder::Before { amount: 2, unit: Unit::Weeks }),
-            ("TRIGGER:PT9H", true, Reminder::DayAt { days: 0, minutes: 540 }),
-            ("TRIGGER:-PT15H", true, Reminder::DayAt { days: 1, minutes: 540 }),
-            ("TRIGGER:-P1W", true, Reminder::DayAt { days: 7, minutes: 0 }),
+            (
+                "TRIGGER:-PT120M",
+                false,
+                Reminder::Before {
+                    amount: 2,
+                    unit: Unit::Hours,
+                },
+            ),
+            (
+                "TRIGGER:-P1D",
+                false,
+                Reminder::Before {
+                    amount: 1,
+                    unit: Unit::Days,
+                },
+            ),
+            (
+                "TRIGGER:-P2W",
+                false,
+                Reminder::Before {
+                    amount: 2,
+                    unit: Unit::Weeks,
+                },
+            ),
+            (
+                "TRIGGER:PT9H",
+                true,
+                Reminder::DayAt {
+                    days: 0,
+                    minutes: 540,
+                },
+            ),
+            (
+                "TRIGGER:-PT15H",
+                true,
+                Reminder::DayAt {
+                    days: 1,
+                    minutes: 540,
+                },
+            ),
+            (
+                "TRIGGER:-P1W",
+                true,
+                Reminder::DayAt {
+                    days: 7,
+                    minutes: 0,
+                },
+            ),
         ];
         for (trigger, all_day, want) in cases {
             let a = alarm(trigger);
@@ -364,7 +469,15 @@ mod tests {
             // Unchanged, the alarm comes back as it was.
             assert_eq!(r.to_alarm(Some(&a), all_day, Related::Start), a);
             // A new one with the same trigger reads the same.
-            assert_eq!(Reminder::from_alarm(&r.to_alarm(None, all_day, Related::Start), all_day, Related::Start), want, "{trigger}");
+            assert_eq!(
+                Reminder::from_alarm(
+                    &r.to_alarm(None, all_day, Related::Start),
+                    all_day,
+                    Related::Start
+                ),
+                want,
+                "{trigger}"
+            );
         }
         for (trigger, all_day) in [
             ("TRIGGER:PT5M", false),
@@ -373,37 +486,85 @@ mod tests {
             ("TRIGGER:P1DT1H", true),
             ("TRIGGER:-PT90S", false),
         ] {
-            assert!(matches!(Reminder::from_alarm(&alarm(trigger), all_day, Related::Start), Reminder::Kept(_)), "{trigger}");
+            assert!(
+                matches!(
+                    Reminder::from_alarm(&alarm(trigger), all_day, Related::Start),
+                    Reminder::Kept(_)
+                ),
+                "{trigger}"
+            );
         }
         // A changed reminder keeps the rest of the alarm.
         let a = alarm("TRIGGER:-PT15M");
         let changed = Reminder::minutes_before(30).to_alarm(Some(&a), false, Related::Start);
         assert_eq!(changed.component().text("X-OTHER").as_deref(), Some("keep"));
-        assert_eq!(Reminder::from_alarm(&changed, false, Related::Start), Reminder::minutes_before(30));
+        assert_eq!(
+            Reminder::from_alarm(&changed, false, Related::Start),
+            Reminder::minutes_before(30)
+        );
     }
 
     /// A task's reminders count from when it is due.
     #[test]
     fn task_reminders_count_from_the_due_time() {
         let a = alarm("TRIGGER;RELATED=END:-PT15M");
-        assert_eq!(Reminder::from_alarm(&a, false, Related::End), Reminder::minutes_before(15));
-        assert!(matches!(Reminder::from_alarm(&a, false, Related::Start), Reminder::Kept(_)));
-        let made = Reminder::DayAt { days: 1, minutes: 540 }.to_alarm(None, true, Related::End);
+        assert_eq!(
+            Reminder::from_alarm(&a, false, Related::End),
+            Reminder::minutes_before(15)
+        );
+        assert!(matches!(
+            Reminder::from_alarm(&a, false, Related::Start),
+            Reminder::Kept(_)
+        ));
+        let made = Reminder::DayAt {
+            days: 1,
+            minutes: 540,
+        }
+        .to_alarm(None, true, Related::End);
         assert_eq!(
             made.trigger(),
-            Some(Trigger::Relative { offset: IcalDuration::parse("-PT15H").unwrap(), related: Related::End })
+            Some(Trigger::Relative {
+                offset: IcalDuration::parse("-PT15H").unwrap(),
+                related: Related::End
+            })
         );
-        assert_eq!(Reminder::minutes_before(0).describe(true, Tz::UTC, Related::End), "When it is due");
+        assert_eq!(
+            Reminder::minutes_before(0).describe(true, Tz::UTC, Related::End),
+            "When it is due"
+        );
     }
 
     #[test]
     fn words() {
         let tz = Tz::UTC;
-        assert_eq!(Reminder::minutes_before(1).describe(true, tz, Related::Start), "1 minute before");
-        assert_eq!(Reminder::minutes_before(0).describe(true, tz, Related::Start), "At the start");
-        assert_eq!(Reminder::DayAt { days: 1, minutes: 540 }.describe(false, tz, Related::Start), "The day before at 9:00 am");
-        assert_eq!(Reminder::DayAt { days: 14, minutes: 0 }.describe(true, tz, Related::Start), "2 weeks before at 00:00");
-        assert_eq!(describe_alarm(&alarm("TRIGGER;RELATED=END:PT1H30M"), true, tz), "1 hour 30 minutes after the end or due time");
+        assert_eq!(
+            Reminder::minutes_before(1).describe(true, tz, Related::Start),
+            "1 minute before"
+        );
+        assert_eq!(
+            Reminder::minutes_before(0).describe(true, tz, Related::Start),
+            "At the start"
+        );
+        assert_eq!(
+            Reminder::DayAt {
+                days: 1,
+                minutes: 540
+            }
+            .describe(false, tz, Related::Start),
+            "The day before at 9:00 am"
+        );
+        assert_eq!(
+            Reminder::DayAt {
+                days: 14,
+                minutes: 0
+            }
+            .describe(true, tz, Related::Start),
+            "2 weeks before at 00:00"
+        );
+        assert_eq!(
+            describe_alarm(&alarm("TRIGGER;RELATED=END:PT1H30M"), true, tz),
+            "1 hour 30 minutes after the end or due time"
+        );
         assert_eq!(
             describe_alarm(&alarm("TRIGGER;VALUE=DATE-TIME:20261212T080000Z"), true, tz),
             "At Sat 12 Dec 2026 08:00"
@@ -418,7 +579,13 @@ mod tests {
         for s in ["none", "09:00", "1d 18:30", "2w 08:00"] {
             assert_eq!(setting(parse_all_day(s).unwrap().as_ref()), s);
         }
-        assert_eq!(parse_all_day("7d 9am").unwrap(), Some(Reminder::DayAt { days: 7, minutes: 540 }));
+        assert_eq!(
+            parse_all_day("7d 9am").unwrap(),
+            Some(Reminder::DayAt {
+                days: 7,
+                minutes: 540
+            })
+        );
         assert!(parse_timed("15").is_err() && parse_timed("xm").is_err());
         assert!(parse_all_day("1x 09:00").is_err() && parse_all_day("25:00").is_err());
     }
@@ -426,8 +593,34 @@ mod tests {
     #[test]
     fn switching_all_day() {
         let r = Reminder::minutes_before(15).for_all_day(true);
-        assert_eq!(r, Reminder::DayAt { days: 0, minutes: 540 });
-        assert_eq!(Reminder::Before { amount: 2, unit: Unit::Days }.for_all_day(true), Reminder::DayAt { days: 2, minutes: 540 });
-        assert_eq!(Reminder::DayAt { days: 7, minutes: 540 }.for_all_day(false), Reminder::Before { amount: 1, unit: Unit::Weeks });
+        assert_eq!(
+            r,
+            Reminder::DayAt {
+                days: 0,
+                minutes: 540
+            }
+        );
+        assert_eq!(
+            Reminder::Before {
+                amount: 2,
+                unit: Unit::Days
+            }
+            .for_all_day(true),
+            Reminder::DayAt {
+                days: 2,
+                minutes: 540
+            }
+        );
+        assert_eq!(
+            Reminder::DayAt {
+                days: 7,
+                minutes: 540
+            }
+            .for_all_day(false),
+            Reminder::Before {
+                amount: 1,
+                unit: Unit::Weeks
+            }
+        );
     }
 }

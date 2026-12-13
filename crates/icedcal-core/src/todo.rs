@@ -64,7 +64,9 @@ fn single(index: usize, item: &Item) -> Occurrence {
 
 impl CalendarObject {
     fn is_todo(&self) -> bool {
-        self.items.first().is_some_and(|i| i.kind() == ItemKind::Todo)
+        self.items
+            .first()
+            .is_some_and(|i| i.kind() == ItemKind::Todo)
     }
 
     fn open(&self, o: &Occurrence) -> bool {
@@ -210,22 +212,37 @@ mod tests {
     #[test]
     fn a_one_time_todo_stands_for_itself() {
         let obj = CalendarObject::new(Item::new_todo("No date"));
-        let cur = obj.current_todo(at("2026-12-13 10:00"), TZ).unwrap().unwrap();
+        let cur = obj
+            .current_todo(at("2026-12-13 10:00"), TZ)
+            .unwrap()
+            .unwrap();
         assert_eq!((cur.start, cur.end, cur.recurrence_id), (None, None, None));
         assert!(obj.closed_todos().is_empty());
 
         let out = obj.set_todo_done(None, true, TZ).unwrap().updated.unwrap();
-        assert!(out.current_todo(at("2026-12-13 10:00"), TZ).unwrap().is_none());
+        assert!(
+            out.current_todo(at("2026-12-13 10:00"), TZ)
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(out.closed_todos().len(), 1);
         let back = out.set_todo_done(None, false, TZ).unwrap().updated.unwrap();
-        assert!(back.current_todo(at("2026-12-13 10:00"), TZ).unwrap().is_some());
+        assert!(
+            back.current_todo(at("2026-12-13 10:00"), TZ)
+                .unwrap()
+                .is_some()
+        );
 
         let mut ev = CalendarObject::new(Item::new_event(
             "Not a todo",
             IcalTime::Date(date(12, 1)),
             IcalTime::Date(date(12, 2)),
         ));
-        assert!(ev.current_todo(at("2026-12-13 10:00"), TZ).unwrap().is_none());
+        assert!(
+            ev.current_todo(at("2026-12-13 10:00"), TZ)
+                .unwrap()
+                .is_none()
+        );
         ev.items[0].set_status(Some("CANCELLED"));
         assert!(ev.closed_todos().is_empty());
     }
@@ -241,8 +258,15 @@ mod tests {
         assert_eq!(due_of(&cur), date(12, 7));
 
         let rid = cur.recurrence_id.clone().unwrap();
-        let done = obj.set_todo_done(Some(&rid), true, TZ).unwrap().updated.unwrap();
-        assert!(!done.master().unwrap().is_completed(), "the series stays open");
+        let done = obj
+            .set_todo_done(Some(&rid), true, TZ)
+            .unwrap()
+            .updated
+            .unwrap();
+        assert!(
+            !done.master().unwrap().is_completed(),
+            "the series stays open"
+        );
         let cur = done.current_todo(now, TZ).unwrap().unwrap();
         assert_eq!(due_of(&cur), date(12, 14));
         let closed = done.closed_todos();
@@ -250,12 +274,35 @@ mod tests {
         assert_eq!(closed[0].recurrence_id.as_ref(), Some(&rid));
 
         // A week on, with 14 Dec left undone, it is 21 Dec's turn on that day.
-        assert_eq!(due_of(&done.current_todo(at("2026-12-21 08:00"), TZ).unwrap().unwrap()), date(12, 21));
-        assert_eq!(due_of(&done.current_todo(at("2026-12-20 08:00"), TZ).unwrap().unwrap()), date(12, 14));
+        assert_eq!(
+            due_of(
+                &done
+                    .current_todo(at("2026-12-21 08:00"), TZ)
+                    .unwrap()
+                    .unwrap()
+            ),
+            date(12, 21)
+        );
+        assert_eq!(
+            due_of(
+                &done
+                    .current_todo(at("2026-12-20 08:00"), TZ)
+                    .unwrap()
+                    .unwrap()
+            ),
+            date(12, 14)
+        );
 
         // Opening it again brings it back.
-        let reopened = done.set_todo_done(Some(&rid), false, TZ).unwrap().updated.unwrap();
-        assert_eq!(due_of(&reopened.current_todo(now, TZ).unwrap().unwrap()), date(12, 7));
+        let reopened = done
+            .set_todo_done(Some(&rid), false, TZ)
+            .unwrap()
+            .updated
+            .unwrap();
+        assert_eq!(
+            due_of(&reopened.current_todo(now, TZ).unwrap().unwrap()),
+            date(12, 7)
+        );
         assert!(reopened.closed_todos().is_empty());
 
         // Closing the whole series closes everything.
@@ -266,7 +313,10 @@ mod tests {
     #[test]
     fn a_series_not_yet_begun_or_finished() {
         let obj = weekly(date(12, 21));
-        let cur = obj.current_todo(at("2026-12-13 10:00"), TZ).unwrap().unwrap();
+        let cur = obj
+            .current_todo(at("2026-12-13 10:00"), TZ)
+            .unwrap()
+            .unwrap();
         assert_eq!(due_of(&cur), date(12, 21));
 
         // Two occurrences, both ticked off: nothing left.
@@ -276,9 +326,17 @@ mod tests {
         let mut obj = CalendarObject::new(t);
         for d in [1, 2] {
             let rid = IcalTime::Date(date(12, d));
-            obj = obj.set_todo_done(Some(&rid), true, TZ).unwrap().updated.unwrap();
+            obj = obj
+                .set_todo_done(Some(&rid), true, TZ)
+                .unwrap()
+                .updated
+                .unwrap();
         }
-        assert!(obj.current_todo(at("2026-12-13 10:00"), TZ).unwrap().is_none());
+        assert!(
+            obj.current_todo(at("2026-12-13 10:00"), TZ)
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(obj.closed_todos().len(), 2);
     }
 
@@ -288,11 +346,17 @@ mod tests {
         let mut t = Item::new_todo("Report");
         let start = IcalTime::zoned(date(12, 7).and_hms_opt(9, 0, 0).unwrap(), TZ);
         t.set_start(Some(start));
-        t.set_due(Some(IcalTime::zoned(date(12, 11).and_hms_opt(17, 0, 0).unwrap(), TZ)));
+        t.set_due(Some(IcalTime::zoned(
+            date(12, 11).and_hms_opt(17, 0, 0).unwrap(),
+            TZ,
+        )));
         t.set_rrule(Some(&RecurRule::parse("FREQ=WEEKLY")));
         let obj = CalendarObject::new(t);
         // Mon 14 Dec 10:00: this week's has started though last week's is overdue.
-        let cur = obj.current_todo(at("2026-12-14 10:00"), TZ).unwrap().unwrap();
+        let cur = obj
+            .current_todo(at("2026-12-14 10:00"), TZ)
+            .unwrap()
+            .unwrap();
         assert_eq!(cur.start.unwrap().date(), date(12, 14));
         assert_eq!(cur.end.unwrap().date(), date(12, 18));
     }

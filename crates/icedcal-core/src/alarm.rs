@@ -29,7 +29,10 @@ pub enum Related {
 pub enum Trigger {
     /// An offset from the start or end of each occurrence; negative is before. The day
     /// part is nominal (wall clock), the time part exact.
-    Relative { offset: IcalDuration, related: Related },
+    Relative {
+        offset: IcalDuration,
+        related: Related,
+    },
     /// A fixed moment. It applies once, not once per occurrence.
     Absolute(DateTime<Utc>),
 }
@@ -37,7 +40,10 @@ pub enum Trigger {
 impl Trigger {
     /// `offset` before (negative) or after the start.
     pub fn from_start(offset: IcalDuration) -> Self {
-        Trigger::Relative { offset, related: Related::Start }
+        Trigger::Relative {
+            offset,
+            related: Related::Start,
+        }
     }
 
     fn to_property(self) -> Property {
@@ -161,7 +167,13 @@ impl Alarm {
     /// REPEAT and DURATION: how many more times it goes off, and how far apart. Both
     /// must be present (RFC 5545 §3.6.6), else it goes off once.
     pub fn repeat(&self) -> Option<(u32, IcalDuration)> {
-        let n: u32 = self.component.property("REPEAT")?.value.trim().parse().ok()?;
+        let n: u32 = self
+            .component
+            .property("REPEAT")?
+            .value
+            .trim()
+            .parse()
+            .ok()?;
         let every = IcalDuration::parse(&self.component.property("DURATION")?.value)?;
         (n > 0 && !every.is_zero() && !every.negative).then_some((n.min(MAX_REPEAT), every))
     }
@@ -221,8 +233,10 @@ impl Item {
     /// Replace every VALARM with `alarms`; other sub-components stay.
     pub fn set_alarms(&mut self, alarms: Vec<Alarm>) {
         let c = self.component_mut();
-        c.components.retain(|k| !k.name.eq_ignore_ascii_case("VALARM"));
-        c.components.extend(alarms.into_iter().map(Alarm::into_component));
+        c.components
+            .retain(|k| !k.name.eq_ignore_ascii_case("VALARM"));
+        c.components
+            .extend(alarms.into_iter().map(Alarm::into_component));
     }
 
     /// Whether alarms still apply: not for cancelled items or finished todos.
@@ -255,7 +269,8 @@ impl CalendarObject {
         local_tz: Tz,
         all_actions: bool,
     ) -> Result<Vec<DueAlarm>, RecurrenceError> {
-        let wanted = |a: &Alarm| all_actions || matches!(a.action(), Action::Display | Action::Audio);
+        let wanted =
+            |a: &Alarm| all_actions || matches!(a.action(), Action::Display | Action::Audio);
         let alarms: Vec<Vec<Alarm>> = self
             .items
             .iter()
@@ -276,7 +291,10 @@ impl CalendarObject {
             if let Some(Trigger::Relative { offset, .. }) = a.trigger() {
                 any_relative = true;
                 let o = offset.approx();
-                let span = a.repeat().map(|(n, d)| d.approx() * n as i32).unwrap_or_default();
+                let span = a
+                    .repeat()
+                    .map(|(n, d)| d.approx() * n as i32)
+                    .unwrap_or_default();
                 lead = lead.max(-o);
                 lag = lag.max(o + span);
             }
@@ -326,12 +344,21 @@ impl CalendarObject {
                     is_override: false,
                 });
                 for at in a.fire_times(&probe, local_tz).into_iter().filter(in_range) {
-                    out.push(DueAlarm { at, item_index: ii, alarm_index: ai, occurrence: occurrence.clone() });
+                    out.push(DueAlarm {
+                        at,
+                        item_index: ii,
+                        alarm_index: ai,
+                        occurrence: occurrence.clone(),
+                    });
                 }
             }
         }
 
-        out.sort_by(|a, b| a.at.cmp(&b.at).then(a.item_index.cmp(&b.item_index)).then(a.alarm_index.cmp(&b.alarm_index)));
+        out.sort_by(|a, b| {
+            a.at.cmp(&b.at)
+                .then(a.item_index.cmp(&b.item_index))
+                .then(a.alarm_index.cmp(&b.alarm_index))
+        });
         Ok(out)
     }
 }
@@ -372,21 +399,39 @@ mod tests {
         let alarms = obj.items[0].alarms();
         assert_eq!(alarms.len(), 3);
         assert_eq!(alarms[0].action(), Action::Display);
-        assert_eq!(alarms[0].trigger(), Some(Trigger::from_start(IcalDuration::parse("-PT15M").unwrap())));
+        assert_eq!(
+            alarms[0].trigger(),
+            Some(Trigger::from_start(IcalDuration::parse("-PT15M").unwrap()))
+        );
         assert_eq!(
             alarms[1].trigger(),
-            Some(Trigger::Relative { offset: IcalDuration::parse("PT5M").unwrap(), related: Related::End })
+            Some(Trigger::Relative {
+                offset: IcalDuration::parse("PT5M").unwrap(),
+                related: Related::End
+            })
         );
-        assert_eq!(alarms[2].trigger(), Some(Trigger::Absolute(utc("2026-01-04 18:00"))));
+        assert_eq!(
+            alarms[2].trigger(),
+            Some(Trigger::Absolute(utc("2026-01-04 18:00")))
+        );
 
         let mut item = obj.items[0].clone();
         let mut first = alarms[0].clone();
         first.set_trigger(Trigger::from_start(IcalDuration::parse("-PT1H").unwrap()));
-        item.set_alarms(vec![first, Alarm::display(Trigger::Absolute(utc("2026-01-05 08:00")), "Reminder")]);
+        item.set_alarms(vec![
+            first,
+            Alarm::display(Trigger::Absolute(utc("2026-01-05 08:00")), "Reminder"),
+        ]);
         let ics = CalendarObject::new(item).to_ics();
         assert!(ics.contains("TRIGGER:-PT1H\r\n"), "{ics}");
-        assert!(ics.contains("X-KEEP:1"), "unknown properties survive: {ics}");
-        assert!(ics.contains("TRIGGER;VALUE=DATE-TIME:20260105T080000Z"), "{ics}");
+        assert!(
+            ics.contains("X-KEEP:1"),
+            "unknown properties survive: {ics}"
+        );
+        assert!(
+            ics.contains("TRIGGER;VALUE=DATE-TIME:20260105T080000Z"),
+            "{ics}"
+        );
         assert!(!ics.contains("EMAIL"));
         let back = CalendarObject::parse(&ics).unwrap();
         assert_eq!(back.items[0].alarms().len(), 2);
@@ -408,9 +453,14 @@ mod tests {
             ["2026-03-23 07:50", "2026-03-30 08:00", "2026-04-06 06:50"]
         );
         // The range is half-open, and an alarm before the occurrence's day is found.
-        assert_eq!(times(&obj, "2026-03-23 07:50", "2026-03-23 07:51", tz), ["2026-03-23 07:50"]);
+        assert_eq!(
+            times(&obj, "2026-03-23 07:50", "2026-03-23 07:51", tz),
+            ["2026-03-23 07:50"]
+        );
         assert!(times(&obj, "2026-03-23 07:51", "2026-03-23 09:00", tz).is_empty());
-        let due = obj.alarms_between(utc("2026-03-30 00:00"), utc("2026-03-31 00:00"), tz, false).unwrap();
+        let due = obj
+            .alarms_between(utc("2026-03-30 00:00"), utc("2026-03-31 00:00"), tz, false)
+            .unwrap();
         assert_eq!(due[0].item_index, 1);
         assert!(due[0].occurrence.as_ref().unwrap().is_override);
     }
@@ -451,7 +501,12 @@ mod tests {
             times(&obj, "2026-01-10 00:00", "2026-01-11 00:00", tz),
             ["2026-01-10 15:00", "2026-01-10 16:00"]
         );
-        assert_eq!(obj.alarms_between(utc("2026-01-10 00:00"), utc("2026-01-11 00:00"), tz, true).unwrap().len(), 3);
+        assert_eq!(
+            obj.alarms_between(utc("2026-01-10 00:00"), utc("2026-01-11 00:00"), tz, true)
+                .unwrap()
+                .len(),
+            3
+        );
 
         let mut done = obj.clone();
         done.items[0].set_completed(true);
@@ -470,7 +525,14 @@ mod tests {
             "BEGIN:VEVENT\nUID:1\nDTSTART:20260105T090000Z\nDURATION:PT1H\nRRULE:FREQ=DAILY\n\
              BEGIN:VALARM\nACTION:DISPLAY\nTRIGGER;VALUE=DATE-TIME:20260107T080000Z\nDESCRIPTION:x\nEND:VALARM\nEND:VEVENT\n",
         );
-        let due = obj.alarms_between(utc("2026-01-01 00:00"), utc("2026-02-01 00:00"), Tz::UTC, false).unwrap();
+        let due = obj
+            .alarms_between(
+                utc("2026-01-01 00:00"),
+                utc("2026-02-01 00:00"),
+                Tz::UTC,
+                false,
+            )
+            .unwrap();
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].at, utc("2026-01-07 08:00"));
         assert!(due[0].occurrence.is_none());

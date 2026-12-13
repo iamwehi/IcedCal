@@ -10,6 +10,7 @@ use iced::widget::operation;
 use iced::{Event, Rectangle, Size, Subscription, Task, event, time, window};
 use icedcal_core::{CalendarObject, EditScope};
 
+use crate::config::{AccountDef, Config, ConfigFile};
 use crate::dates::{
     add_days, add_months, at_minutes, first_of_month, fmt_when, minutes_of, start_of_day,
     start_of_week,
@@ -18,9 +19,10 @@ use crate::editor::{self, Editor, EditorMsg, Outcome, ReminderSetup, RuleState, 
 use crate::notify::Reminders;
 use crate::rules::Rule;
 use crate::settings::{Settings, View};
-use crate::store::{Change, Entry, Instance, InstanceId, Store, WHOLE, local_of, new_object, new_task};
-use crate::config::{AccountDef, Config, ConfigFile};
 use crate::settings_ui::{SetMsg, SettingsUi};
+use crate::store::{
+    Change, Entry, Instance, InstanceId, Store, WHOLE, local_of, new_object, new_task,
+};
 use crate::theme::{Palette, size};
 use crate::timegrid::{self, Ghost, GridMsg, TimeGrid};
 
@@ -208,7 +210,10 @@ impl App {
         mut config_file: ConfigFile,
     ) -> (Self, Task<Message>) {
         let demo = data_dir.is_none();
-        let legacy = data_dir.as_deref().map(crate::settings::Legacy::load).unwrap_or_default();
+        let legacy = data_dir
+            .as_deref()
+            .map(crate::settings::Legacy::load)
+            .unwrap_or_default();
         let (config, problem) = match config_file.load(|doc| {
             if let Some(t) = &legacy.theme {
                 crate::config::set_theme(doc, t);
@@ -273,7 +278,10 @@ impl App {
             history: Vec::new(),
             rev: 0,
         };
-        app.toast = problem.map(|message| Toast { message, since: Instant::now() });
+        app.toast = problem.map(|message| Toast {
+            message,
+            since: Instant::now(),
+        });
         app.reconcile_accounts(true);
         app.start = app.align_start(today, n);
         app.refresh();
@@ -307,7 +315,10 @@ impl App {
     }
 
     /// Change `config.toml` and take in the result.
-    pub(crate) fn edit_config(&mut self, f: impl FnOnce(&mut toml_edit::DocumentMut)) -> Result<(), String> {
+    pub(crate) fn edit_config(
+        &mut self,
+        f: impl FnOnce(&mut toml_edit::DocumentMut),
+    ) -> Result<(), String> {
         self.config_file.edit(f)?;
         let config = self.config_file.load(|_| {})?;
         self.apply_config(config);
@@ -337,7 +348,10 @@ impl App {
     }
 
     pub(crate) fn say(&mut self, message: impl Into<String>) {
-        self.toast = Some(Toast { message: message.into(), since: Instant::now() });
+        self.toast = Some(Toast {
+            message: message.into(),
+            since: Instant::now(),
+        });
     }
 
     pub fn days(&self) -> Vec<NaiveDate> {
@@ -548,7 +562,10 @@ impl App {
     }
 
     pub fn modal_open(&self) -> bool {
-        self.editor.is_some() || self.scope.is_some() || self.shortcuts || self.settings_ui.is_some()
+        self.editor.is_some()
+            || self.scope.is_some()
+            || self.shortcuts
+            || self.settings_ui.is_some()
     }
 
     pub fn selected_instance(&self) -> Option<&Instance> {
@@ -558,7 +575,10 @@ impl App {
 
     /// The editor's unsaved new event, drawn in the grid behind the dialog.
     pub fn draft_ghost(&self) -> Option<Ghost> {
-        let e = self.editor.as_ref().filter(|e| e.is_new() && !e.is_task())?;
+        let e = self
+            .editor
+            .as_ref()
+            .filter(|e| e.is_new() && !e.is_task())?;
         Some(Ghost {
             start: e.start,
             end: e.end,
@@ -805,7 +825,11 @@ impl App {
             .calendars
             .iter()
             .find(|c| c.visible && !c.read_only && c.events)
-            .or(self.store.calendars.iter().find(|c| !c.read_only && c.events))
+            .or(self
+                .store
+                .calendars
+                .iter()
+                .find(|c| !c.read_only && c.events))
             .map(|c| c.id.clone())
             .unwrap_or_default();
         let alarms = self
@@ -869,7 +893,10 @@ impl App {
     pub fn task_list(&self) -> Option<&crate::store::Calendar> {
         let ok = |c: &&crate::store::Calendar| !c.read_only && c.todos;
         let cals = &self.store.calendars;
-        cals.iter().filter(ok).find(|c| c.visible).or(cals.iter().find(ok))
+        cals.iter()
+            .filter(ok)
+            .find(|c| c.visible)
+            .or(cals.iter().find(ok))
     }
 
     /// The editor for a new task, titled with what the list's field holds.
@@ -893,7 +920,10 @@ impl App {
             "",
             self.h24,
             self.reminder_setup(Vec::new()),
-            Some(TaskSetup { dated: false, priority: None }),
+            Some(TaskSetup {
+                dated: false,
+                priority: None,
+            }),
         ));
         operation::focus(editor::TITLE_ID)
     }
@@ -937,7 +967,10 @@ impl App {
             &inst.description,
             self.h24,
             self.reminder_setup(inst.alarms.clone()),
-            Some(TaskSetup { dated: task.due.is_some(), priority: task.priority }),
+            Some(TaskSetup {
+                dated: task.due.is_some(),
+                priority: task.priority,
+            }),
         ));
         operation::focus(editor::TITLE_ID)
     }
@@ -948,16 +981,26 @@ impl App {
             return;
         };
         let tz = self.tz;
-        self.commit(if done { "Task completed" } else { "Task opened again" }, |a| {
-            a.writable(&inst.calendar)?;
-            let entry = a.store.entry(&inst.id.entry).ok_or("The task is no longer there.")?;
-            let out = entry
-                .obj
-                .set_todo_done(inst.rid.as_ref(), done, tz)
-                .map_err(|e| e.to_string())?;
-            a.store.apply(&inst.id.entry, out, None);
-            Ok(())
-        });
+        self.commit(
+            if done {
+                "Task completed"
+            } else {
+                "Task opened again"
+            },
+            |a| {
+                a.writable(&inst.calendar)?;
+                let entry = a
+                    .store
+                    .entry(&inst.id.entry)
+                    .ok_or("The task is no longer there.")?;
+                let out = entry
+                    .obj
+                    .set_todo_done(inst.rid.as_ref(), done, tz)
+                    .map_err(|e| e.to_string())?;
+                a.store.apply(&inst.id.entry, out, None);
+                Ok(())
+            },
+        );
     }
 
     /// The series' rule as the editor takes it.
@@ -977,7 +1020,11 @@ impl App {
     }
 
     fn reminder_setup(&self, alarms: Vec<icedcal_core::Alarm>) -> ReminderSetup {
-        ReminderSetup { alarms, defaults: self.config.reminders.clone(), tz: self.tz }
+        ReminderSetup {
+            alarms,
+            defaults: self.config.reminders.clone(),
+            tz: self.tz,
+        }
     }
 
     fn save_editor(&mut self) {
@@ -1090,10 +1137,16 @@ impl App {
                 action: ScopeAction::Edit { change, calendar },
                 instance: target,
                 allow_this: !rule_changed,
-                choice: if rule_changed { EditScope::ThisAndFollowing } else { EditScope::ThisOccurrence },
+                choice: if rule_changed {
+                    EditScope::ThisAndFollowing
+                } else {
+                    EditScope::ThisOccurrence
+                },
             });
         } else {
-            self.commit("Task saved", |a| a.apply_change(&target, change, WHOLE, Some(&calendar)));
+            self.commit("Task saved", |a| {
+                a.apply_change(&target, change, WHOLE, Some(&calendar))
+            });
         }
     }
 
@@ -1105,7 +1158,9 @@ impl App {
         let inst = ask.instance;
         let what = noun(&inst);
         match ask.action {
-            ScopeAction::Delete => self.commit(&format!("{what} deleted"), |a| a.delete(&inst, scope)),
+            ScopeAction::Delete => {
+                self.commit(&format!("{what} deleted"), |a| a.delete(&inst, scope))
+            }
             ScopeAction::Move(change) => self.commit(&format!("{what} moved"), |a| {
                 a.apply_change(&inst, change, scope, None)
             }),
@@ -1154,9 +1209,16 @@ impl App {
                 hits.push(i);
             }
             // A task: its current occurrence, else what was done last.
-            if let Some(t) = self.tasks.iter().filter(|t| t.id.entry == e.id).min_by_key(|t| {
-                t.task.as_ref().map(|k| (k.is_done(), std::cmp::Reverse(k.completed)))
-            }) {
+            if let Some(t) = self
+                .tasks
+                .iter()
+                .filter(|t| t.id.entry == e.id)
+                .min_by_key(|t| {
+                    t.task
+                        .as_ref()
+                        .map(|k| (k.is_done(), std::cmp::Reverse(k.completed)))
+                })
+            {
                 hits.push(t.clone());
             }
         }
@@ -1625,7 +1687,13 @@ impl App {
         let config = time::every(Duration::from_secs(1)).map(|_| Message::ConfigCheck);
         let sync = time::every(SYNC_EVERY).map(|_| Message::SyncAll);
         let remind = time::every(REMIND_EVERY).map(|_| Message::Remind);
-        Subscription::batch([events, time::every(every).map(|_| Message::Tick), config, sync, remind])
+        Subscription::batch([
+            events,
+            time::every(every).map(|_| Message::Tick),
+            config,
+            sync,
+            remind,
+        ])
     }
 }
 

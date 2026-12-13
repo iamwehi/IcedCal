@@ -22,9 +22,9 @@ use icedcal_core::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::colors::Tint;
 use crate::dates::{add_days, start_of_day};
 use crate::rules::Rule;
-use crate::colors::Tint;
 use crate::theme::CalColor;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -201,7 +201,13 @@ impl Task {
     /// Due before `now`: a due date before today, or a due time already past.
     pub fn is_overdue(&self, all_day: bool, now: NaiveDateTime) -> bool {
         !self.is_done()
-            && self.due.is_some_and(|d| if all_day { d.date() < now.date() } else { d < now })
+            && self.due.is_some_and(|d| {
+                if all_day {
+                    d.date() < now.date()
+                } else {
+                    d < now
+                }
+            })
     }
 }
 
@@ -289,19 +295,33 @@ impl Store {
                     .map_err(|e| e.to_string())
                     .and_then(|s| CalendarObject::parse(&s).map_err(|e| e.to_string()))
                 {
-                    Ok(obj) => entries.push(Entry { id: id.to_string(), calendar: cal.id.clone(), obj }),
+                    Ok(obj) => entries.push(Entry {
+                        id: id.to_string(),
+                        calendar: cal.id.clone(),
+                        obj,
+                    }),
                     Err(e) => eprintln!("icedcal: skipping {}: {e}", path.display()),
                 }
             }
         }
-        let store = Store { calendars, entries, dir: Some(dir.to_path_buf()), book, ..Store::default() };
+        let store = Store {
+            calendars,
+            entries,
+            dir: Some(dir.to_path_buf()),
+            book,
+            ..Store::default()
+        };
         store.save_calendars();
         Ok(store)
     }
 
     /// A store that lives in memory only.
     pub fn in_memory(calendars: Vec<Calendar>, entries: Vec<Entry>) -> Self {
-        Store { calendars, entries, ..Store::default() }
+        Store {
+            calendars,
+            entries,
+            ..Store::default()
+        }
     }
 
     pub fn calendar(&self, id: &str) -> Option<&Calendar> {
@@ -384,15 +404,29 @@ impl Store {
 
     pub fn add(&mut self, calendar: &str, obj: CalendarObject) -> String {
         let id = uuid::Uuid::new_v4().to_string();
-        self.set_entry(&id, Some(Entry { id: id.clone(), calendar: calendar.to_string(), obj }));
+        self.set_entry(
+            &id,
+            Some(Entry {
+                id: id.clone(),
+                calendar: calendar.to_string(),
+                obj,
+            }),
+        );
         id
     }
 
     /// Write back what an edit or delete produced. A created half of a split series
     /// goes to `created_calendar`.
     pub fn apply(&mut self, entry: &str, outcome: EditOutcome, created_calendar: Option<&str>) {
-        let calendar = self.entry(entry).map(|e| e.calendar.clone()).unwrap_or_default();
-        let new = outcome.updated.map(|obj| Entry { id: entry.to_string(), calendar: calendar.clone(), obj });
+        let calendar = self
+            .entry(entry)
+            .map(|e| e.calendar.clone())
+            .unwrap_or_default();
+        let new = outcome.updated.map(|obj| Entry {
+            id: entry.to_string(),
+            calendar: calendar.clone(),
+            obj,
+        });
         self.set_entry(entry, new);
         if let Some(obj) = outcome.created {
             self.add(created_calendar.unwrap_or(&calendar), obj);
@@ -407,10 +441,11 @@ impl Store {
     /// Move a whole resource to another calendar.
     pub fn move_to(&mut self, entry: &str, calendar: &str) {
         if let Some(mut e) = self.entry(entry).cloned()
-            && e.calendar != calendar {
-                e.calendar = calendar.to_string();
-                self.set_entry(entry, Some(e));
-            }
+            && e.calendar != calendar
+        {
+            e.calendar = calendar.to_string();
+            self.set_entry(entry, Some(e));
+        }
     }
 
     /// Accounts with changes waiting to go up.
@@ -436,41 +471,56 @@ impl Store {
             return;
         }
         if let Some(j) = &mut self.journal
-            && !j.iter().any(|(k, _)| k == id) {
-                j.push((id.to_string(), old.clone()));
-            }
+            && !j.iter().any(|(k, _)| k == id)
+        {
+            j.push((id.to_string(), old.clone()));
+        }
 
         // Upload bookkeeping, for calendars that belong to an account.
         let same_cal = matches!((&old, &new), (Some(o), Some(n)) if o.calendar == n.calendar);
-        if !same_cal
-            && let Some(o) = &old {
-                if let (Some(account), Some(r)) = (self.account_of(&o.calendar).map(str::to_string), self.book.remote.remove(id)) {
-                    self.book.tombstones.push(Tombstone {
-                        entry: id.to_string(),
-                        account,
-                        calendar: o.calendar.clone(),
-                        href: r.href,
-                        etag: r.etag,
-                    });
-                }
-                self.book.dirty.remove(id);
+        if !same_cal && let Some(o) = &old {
+            if let (Some(account), Some(r)) = (
+                self.account_of(&o.calendar).map(str::to_string),
+                self.book.remote.remove(id),
+            ) {
+                self.book.tombstones.push(Tombstone {
+                    entry: id.to_string(),
+                    account,
+                    calendar: o.calendar.clone(),
+                    href: r.href,
+                    etag: r.etag,
+                });
             }
+            self.book.dirty.remove(id);
+        }
         if let Some(n) = &new
-            && let Some(account) = self.account_of(&n.calendar).map(str::to_string) {
-                // Undoing a delete that has not gone up yet: the server copy is still
-                // there, so update it rather than creating another.
-                if !self.book.remote.contains_key(id)
-                    && let Some(i) = self.book.tombstones.iter().position(|t| t.entry == id && t.calendar == n.calendar && t.account == account) {
-                        let t = self.book.tombstones.remove(i);
-                        self.book.remote.insert(id.to_string(), Remote { href: t.href, etag: t.etag });
-                    }
-                self.book.dirty.insert(id.to_string());
+            && let Some(account) = self.account_of(&n.calendar).map(str::to_string)
+        {
+            // Undoing a delete that has not gone up yet: the server copy is still
+            // there, so update it rather than creating another.
+            if !self.book.remote.contains_key(id)
+                && let Some(i) =
+                    self.book.tombstones.iter().position(|t| {
+                        t.entry == id && t.calendar == n.calendar && t.account == account
+                    })
+            {
+                let t = self.book.tombstones.remove(i);
+                self.book.remote.insert(
+                    id.to_string(),
+                    Remote {
+                        href: t.href,
+                        etag: t.etag,
+                    },
+                );
             }
+            self.book.dirty.insert(id.to_string());
+        }
 
         if let Some(o) = &old
-            && new.as_ref().is_none_or(|n| n.calendar != o.calendar) {
-                self.delete_file(o);
-            }
+            && new.as_ref().is_none_or(|n| n.calendar != o.calendar)
+        {
+            self.delete_file(o);
+        }
         match (pos, new) {
             (Some(i), Some(n)) => self.entries[i] = n,
             (Some(i), None) => {
@@ -549,7 +599,12 @@ impl Store {
     }
 
     fn drop_calendar(&mut self, cal: &str) {
-        let ids: Vec<String> = self.entries.iter().filter(|e| e.calendar == cal).map(|e| e.id.clone()).collect();
+        let ids: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|e| e.calendar == cal)
+            .map(|e| e.id.clone())
+            .collect();
         for id in &ids {
             self.book.remote.remove(id);
             self.book.dirty.remove(id);
@@ -606,7 +661,11 @@ impl Store {
             .calendars
             .iter()
             .filter(|c| c.account.as_deref() == Some(account))
-            .filter(|c| !listed.iter().any(|s| c.href.as_deref() == Some(s.href.as_str())))
+            .filter(|c| {
+                !listed
+                    .iter()
+                    .any(|s| c.href.as_deref() == Some(s.href.as_str()))
+            })
             .map(|c| c.id.clone())
             .collect();
         for cal in &gone {
@@ -640,7 +699,12 @@ impl Store {
     }
 
     pub fn tombstones(&self, account: &str) -> Vec<Tombstone> {
-        self.book.tombstones.iter().filter(|t| t.account == account).cloned().collect()
+        self.book
+            .tombstones
+            .iter()
+            .filter(|t| t.account == account)
+            .cloned()
+            .collect()
     }
 
     /// An upload went through. The entry stays dirty if it changed again meanwhile.
@@ -657,7 +721,9 @@ impl Store {
 
     /// An upload lost to a newer copy on the server, which the same sync fetches.
     pub fn lost(&mut self, entry: &str, href: String) {
-        self.book.remote.insert(entry.to_string(), Remote { href, etag: None });
+        self.book
+            .remote
+            .insert(entry.to_string(), Remote { href, etag: None });
         self.book.dirty.remove(entry);
         self.save_book();
     }
@@ -679,25 +745,44 @@ impl Store {
     }
 
     pub fn deleted_upstream(&mut self, tomb: &Tombstone) {
-        self.book.tombstones.retain(|t| !(t.href == tomb.href && t.account == tomb.account));
+        self.book
+            .tombstones
+            .retain(|t| !(t.href == tomb.href && t.account == tomb.account));
         self.save_book();
     }
 
     /// A server's copy of the object at `href` in `calendar`, new or changed.
-    pub fn server_put(&mut self, calendar: &str, href: &str, etag: Option<String>, obj: CalendarObject) {
+    pub fn server_put(
+        &mut self,
+        calendar: &str,
+        href: &str,
+        etag: Option<String>,
+        obj: CalendarObject,
+    ) {
         let found = self.entry_at(calendar, href);
         if let Some(id) = &found
-            && self.book.dirty.contains(id) {
-                // Changed here too: the upload goes first, and loses if this is newer.
-                return;
-            }
+            && self.book.dirty.contains(id)
+        {
+            // Changed here too: the upload goes first, and loses if this is newer.
+            return;
+        }
         let id = found.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let e = Entry { id: id.clone(), calendar: calendar.to_string(), obj };
+        let e = Entry {
+            id: id.clone(),
+            calendar: calendar.to_string(),
+            obj,
+        };
         match self.entries.iter().position(|x| x.id == id) {
             Some(i) => self.entries[i] = e,
             None => self.entries.push(e),
         }
-        self.book.remote.insert(id.clone(), Remote { href: href.to_string(), etag });
+        self.book.remote.insert(
+            id.clone(),
+            Remote {
+                href: href.to_string(),
+                etag,
+            },
+        );
         self.persist(&id);
         self.bump(&id);
     }
@@ -718,7 +803,9 @@ impl Store {
         self.book
             .remote
             .iter()
-            .find(|(id, r)| r.href == href && self.entry(id).is_some_and(|e| e.calendar == calendar))
+            .find(|(id, r)| {
+                r.href == href && self.entry(id).is_some_and(|e| e.calendar == calendar)
+            })
             .map(|(id, _)| id.clone())
     }
 
@@ -729,7 +816,13 @@ impl Store {
     // -- disk -------------------------------------------------------------------------
 
     fn path_of(&self, e: &Entry) -> Option<PathBuf> {
-        Some(self.dir.as_ref()?.join("events").join(&e.calendar).join(format!("{}.ics", e.id)))
+        Some(
+            self.dir
+                .as_ref()?
+                .join("events")
+                .join(&e.calendar)
+                .join(format!("{}.ics", e.id)),
+        )
     }
 
     fn delete_file(&self, e: &Entry) {
@@ -866,7 +959,10 @@ fn series_of(e: &Entry, tz: Tz) -> (bool, Option<String>) {
     let master = e.obj.master();
     let recurring = master.is_some_and(Item::is_recurring);
     let text = master.filter(|_| recurring).map(|m| {
-        let start = m.anchor().map(|s| local_of(&s, tz).date()).unwrap_or_default();
+        let start = m
+            .anchor()
+            .map(|s| local_of(&s, tz).date())
+            .unwrap_or_default();
         m.rrule()
             .and_then(|r| Rule::from_rrule(&r, start, tz))
             .map(|r| r.describe(start))
@@ -903,7 +999,9 @@ fn task_instance(e: &Entry, color: Tint, o: &Occurrence, tz: Tz) -> Instance {
         task: Some(Task {
             due: due.map(|t| local_of(t, tz)),
             status: item.todo_status(),
-            completed: item.completed_at().map(|u| u.with_timezone(&tz).naive_local()),
+            completed: item
+                .completed_at()
+                .map(|u| u.with_timezone(&tz).naive_local()),
             priority: item.priority(),
         }),
     }
@@ -1027,7 +1125,11 @@ fn set_due(item: &mut Item, due: Option<NaiveDateTime>, all_day: bool, tz: Tz) {
             Some(od) => s_local + (d - local_of(od, tz)),
             None => s_local.min(d),
         };
-        let new_start = if all_day { start_of_day(new_start.date()) } else { new_start };
+        let new_start = if all_day {
+            start_of_day(new_start.date())
+        } else {
+            new_start
+        };
         if new_start != s_local || s.is_date() != all_day {
             item.set_start(Some(ical_of(new_start, all_day, Some(s), tz)));
         }
@@ -1050,7 +1152,11 @@ pub fn new_task(
         item.set_summary(None);
     }
     if let Some(d) = due {
-        item.set_due(Some(if all_day { IcalTime::Date(d.date()) } else { IcalTime::zoned(d, tz) }));
+        item.set_due(Some(if all_day {
+            IcalTime::Date(d.date())
+        } else {
+            IcalTime::zoned(d, tz)
+        }));
     }
     if !description.trim().is_empty() {
         item.set_description(Some(description));
@@ -1170,21 +1276,61 @@ mod tests {
         use icedcal_core::{IcalDuration, Trigger};
         let tz: Tz = "Europe/Berlin".parse().unwrap();
         let rule = Rule::weekly(vec![0]);
-        let mut store = Store::in_memory(vec![Calendar::local("c", "C", Tint::Named(CalColor::Green))], Vec::new());
-        let mut obj = new_object("Gym", dt("2026-12-14 18:00"), dt("2026-12-14 19:00"), false, "", "", Some(&rule), tz);
-        let alarm = |t: &str| Alarm::display(Trigger::from_start(IcalDuration::parse(t).unwrap()), "Reminder");
+        let mut store = Store::in_memory(
+            vec![Calendar::local("c", "C", Tint::Named(CalColor::Green))],
+            Vec::new(),
+        );
+        let mut obj = new_object(
+            "Gym",
+            dt("2026-12-14 18:00"),
+            dt("2026-12-14 19:00"),
+            false,
+            "",
+            "",
+            Some(&rule),
+            tz,
+        );
+        let alarm = |t: &str| {
+            Alarm::display(
+                Trigger::from_start(IcalDuration::parse(t).unwrap()),
+                "Reminder",
+            )
+        };
         obj.items[0].set_alarms(vec![alarm("-PT15M")]);
         let id = store.add("c", obj);
         let weeks = |s: &Store| -> Vec<Vec<String>> {
-            s.instances(dt("2026-12-14 00:00").date(), dt("2027-01-04 00:00").date(), tz)
-                .iter()
-                .map(|i| i.alarms.iter().map(|a| a.trigger().map(|t| format!("{t:?}")).unwrap_or_default()).collect())
-                .collect()
+            s.instances(
+                dt("2026-12-14 00:00").date(),
+                dt("2027-01-04 00:00").date(),
+                tz,
+            )
+            .iter()
+            .map(|i| {
+                i.alarms
+                    .iter()
+                    .map(|a| a.trigger().map(|t| format!("{t:?}")).unwrap_or_default())
+                    .collect()
+            })
+            .collect()
         };
         let edit = |s: &mut Store, nth: usize, scope: EditScope, trigger: &str| {
-            let inst = s.instances(dt("2026-12-14 00:00").date(), dt("2027-01-04 00:00").date(), tz).remove(nth);
-            let change = Change { alarms: Some(vec![alarm(trigger)]), ..Change::times(inst.start, inst.end) };
-            let out = s.entry(&id).unwrap().obj.edit(inst.rid.as_ref(), scope, tz, |it| change.apply_to(it, tz)).unwrap();
+            let inst = s
+                .instances(
+                    dt("2026-12-14 00:00").date(),
+                    dt("2027-01-04 00:00").date(),
+                    tz,
+                )
+                .remove(nth);
+            let change = Change {
+                alarms: Some(vec![alarm(trigger)]),
+                ..Change::times(inst.start, inst.end)
+            };
+            let out = s
+                .entry(&id)
+                .unwrap()
+                .obj
+                .edit(inst.rid.as_ref(), scope, tz, |it| change.apply_to(it, tz))
+                .unwrap();
             s.apply(&id, out, None);
         };
         let fifteen = weeks(&store)[0].clone();
@@ -1209,44 +1355,134 @@ mod tests {
     fn tasks_through_the_store() {
         use chrono::TimeZone;
         let tz: Tz = "Europe/Berlin".parse().unwrap();
-        let now = tz.from_local_datetime(&dt("2026-12-13 12:00")).unwrap().with_timezone(&Utc);
+        let now = tz
+            .from_local_datetime(&dt("2026-12-13 12:00"))
+            .unwrap()
+            .with_timezone(&Utc);
         let cals = vec![Calendar::local("c", "C", Tint::Named(CalColor::Green))];
         let mut store = Store::in_memory(cals, Vec::new());
         let rule = Rule::weekly(vec![0]);
-        let weekly = store.add("c", new_task("Bins", Some(dt("2026-12-07 00:00")), true, "", Some(&rule), Some(1), tz));
-        let once = store.add("c", new_task("Call", Some(dt("2026-12-15 17:00")), false, "", None, None, tz));
-        assert!(store.entry(&weekly).unwrap().obj.to_ics().contains("RRULE:FREQ=WEEKLY"));
-        assert!(store.instances(dt("2026-12-01 00:00").date(), dt("2027-01-01 00:00").date(), tz).is_empty(), "tasks stay off the grid");
+        let weekly = store.add(
+            "c",
+            new_task(
+                "Bins",
+                Some(dt("2026-12-07 00:00")),
+                true,
+                "",
+                Some(&rule),
+                Some(1),
+                tz,
+            ),
+        );
+        let once = store.add(
+            "c",
+            new_task(
+                "Call",
+                Some(dt("2026-12-15 17:00")),
+                false,
+                "",
+                None,
+                None,
+                tz,
+            ),
+        );
+        assert!(
+            store
+                .entry(&weekly)
+                .unwrap()
+                .obj
+                .to_ics()
+                .contains("RRULE:FREQ=WEEKLY")
+        );
+        assert!(
+            store
+                .instances(
+                    dt("2026-12-01 00:00").date(),
+                    dt("2027-01-01 00:00").date(),
+                    tz
+                )
+                .is_empty(),
+            "tasks stay off the grid"
+        );
 
         let due = |s: &Store, id: &str| -> Vec<(Option<NaiveDateTime>, bool)> {
-            s.tasks(now, tz).into_iter().filter(|t| t.id.entry == id).map(|t| {
-                let k = t.task.unwrap();
-                (k.due, k.is_done())
-            }).collect()
+            s.tasks(now, tz)
+                .into_iter()
+                .filter(|t| t.id.entry == id)
+                .map(|t| {
+                    let k = t.task.unwrap();
+                    (k.due, k.is_done())
+                })
+                .collect()
         };
-        assert_eq!(due(&store, &weekly), [(Some(dt("2026-12-07 00:00")), false)]);
+        assert_eq!(
+            due(&store, &weekly),
+            [(Some(dt("2026-12-07 00:00")), false)]
+        );
 
         // Ticking off the overdue one brings up the next.
-        let t = store.tasks(now, tz).into_iter().find(|t| t.id.entry == weekly).unwrap();
-        let out = store.entry(&weekly).unwrap().obj.set_todo_done(t.rid.as_ref(), true, tz).unwrap();
+        let t = store
+            .tasks(now, tz)
+            .into_iter()
+            .find(|t| t.id.entry == weekly)
+            .unwrap();
+        let out = store
+            .entry(&weekly)
+            .unwrap()
+            .obj
+            .set_todo_done(t.rid.as_ref(), true, tz)
+            .unwrap();
         store.apply(&weekly, out, None);
-        assert_eq!(due(&store, &weekly), [(Some(dt("2026-12-14 00:00")), false), (Some(dt("2026-12-07 00:00")), true)]);
+        assert_eq!(
+            due(&store, &weekly),
+            [
+                (Some(dt("2026-12-14 00:00")), false),
+                (Some(dt("2026-12-07 00:00")), true)
+            ]
+        );
 
         // Moving the whole series by its due date.
-        let t = store.tasks(now, tz).into_iter().find(|t| t.id.entry == weekly && !t.task.as_ref().unwrap().is_done()).unwrap();
-        let change = Change { title: Some("Bins out".into()), ..Change::due(Some(dt("2026-12-15 00:00")), true) };
-        let out = store.entry(&weekly).unwrap().obj.edit(t.rid.as_ref(), EditScope::AllOccurrences, tz, |it| change.apply_to(it, tz)).unwrap();
+        let t = store
+            .tasks(now, tz)
+            .into_iter()
+            .find(|t| t.id.entry == weekly && !t.task.as_ref().unwrap().is_done())
+            .unwrap();
+        let change = Change {
+            title: Some("Bins out".into()),
+            ..Change::due(Some(dt("2026-12-15 00:00")), true)
+        };
+        let out = store
+            .entry(&weekly)
+            .unwrap()
+            .obj
+            .edit(t.rid.as_ref(), EditScope::AllOccurrences, tz, |it| {
+                change.apply_to(it, tz)
+            })
+            .unwrap();
         store.apply(&weekly, out, None);
-        let open: Vec<_> = store.tasks(now, tz).into_iter().filter(|t| t.id.entry == weekly && !t.task.as_ref().unwrap().is_done()).collect();
+        let open: Vec<_> = store
+            .tasks(now, tz)
+            .into_iter()
+            .filter(|t| t.id.entry == weekly && !t.task.as_ref().unwrap().is_done())
+            .collect();
         assert_eq!(open.len(), 1);
-        assert_eq!((open[0].title.as_str(), open[0].task.as_ref().unwrap().due), ("Bins out", Some(dt("2026-12-15 00:00"))));
+        assert_eq!(
+            (open[0].title.as_str(), open[0].task.as_ref().unwrap().due),
+            ("Bins out", Some(dt("2026-12-15 00:00")))
+        );
 
         // A start keeps its distance from the due time; no due time, no repeating.
         let mut item = store.entry(&once).unwrap().obj.items[0].clone();
         item.set_start(Some(IcalTime::zoned(dt("2026-12-15 09:00"), tz)));
         Change::due(Some(dt("2026-12-16 18:00")), false).apply_to(&mut item, tz);
-        assert_eq!(item.start().map(|s| local_of(&s, tz)), Some(dt("2026-12-16 10:00")));
-        assert_eq!(item.due().map(|s| local_of(&s, tz)), Some(dt("2026-12-16 18:00")));
+        assert_eq!(
+            item.start().map(|s| local_of(&s, tz)),
+            Some(dt("2026-12-16 10:00"))
+        );
+        assert_eq!(
+            item.due().map(|s| local_of(&s, tz)),
+            Some(dt("2026-12-16 18:00"))
+        );
         let mut series = store.entry(&weekly).unwrap().obj.items[0].clone();
         Change::due(None, true).apply_to(&mut series, tz);
         assert!(series.due().is_none() && !series.is_recurring());
@@ -1259,18 +1495,53 @@ mod tests {
     fn uploads_follow_changes() {
         let tz: Tz = "Europe/Berlin".parse().unwrap();
         let acc = "0123456789abcdef";
-        let mut store = Store::in_memory(vec![Calendar::local("here", "Here", Tint::Named(CalColor::Green))], Vec::new());
-        let listed = [ServerCalendar { href: "/dav/cal/".into(), name: "Cal".into(), color: Some("#ff8800".into()), read_only: false, events: true, todos: true }];
+        let mut store = Store::in_memory(
+            vec![Calendar::local(
+                "here",
+                "Here",
+                Tint::Named(CalColor::Green),
+            )],
+            Vec::new(),
+        );
+        let listed = [ServerCalendar {
+            href: "/dav/cal/".into(),
+            name: "Cal".into(),
+            color: Some("#ff8800".into()),
+            read_only: false,
+            events: true,
+            todos: true,
+        }];
         store.server_calendars(acc, &listed);
         let cal = remote_calendar_id(acc, "/dav/cal/");
-        assert_eq!(store.calendar(&cal).unwrap().color, Tint::Rgb(crate::theme::Rgba::new(255, 136, 0, 1.0)));
-        let obj = || new_object("Gym", dt("2026-12-14 18:00"), dt("2026-12-14 19:00"), false, "", "", None, tz);
+        assert_eq!(
+            store.calendar(&cal).unwrap().color,
+            Tint::Rgb(crate::theme::Rgba::new(255, 136, 0, 1.0))
+        );
+        let obj = || {
+            new_object(
+                "Gym",
+                dt("2026-12-14 18:00"),
+                dt("2026-12-14 19:00"),
+                false,
+                "",
+                "",
+                None,
+                tz,
+            )
+        };
 
         // A new event goes up; once it has, it is clean.
         let id = store.add(&cal, obj());
         assert_eq!(store.accounts_to_push(), [acc]);
         let rev = store.rev(&id);
-        store.uploaded(&id, rev, Remote { href: "/dav/cal/gym.ics".into(), etag: Some("e1".into()) });
+        store.uploaded(
+            &id,
+            rev,
+            Remote {
+                href: "/dav/cal/gym.ics".into(),
+                etag: Some("e1".into()),
+            },
+        );
         assert!(store.accounts_to_push().is_empty());
 
         // Deleting leaves a tombstone; undoing before it goes up revives the server copy.
@@ -1291,7 +1562,10 @@ mod tests {
         // A server's change is not an upload, and the server dropping the calendar
         // takes its events along.
         store.server_put(&cal, "/dav/cal/run.ics", Some("e9".into()), obj());
-        assert_eq!(store.entries.iter().filter(|e| e.calendar == cal).count(), 1);
+        assert_eq!(
+            store.entries.iter().filter(|e| e.calendar == cal).count(),
+            1
+        );
         assert!(store.dirty().next().is_none());
         store.server_calendars(acc, &[]);
         assert!(store.calendar(&cal).is_none());

@@ -172,7 +172,12 @@ pub fn fmt_period(first: NaiveDate, last: NaiveDate) -> String {
 
 /// "Sat 12 Dec".
 pub fn fmt_day(d: NaiveDate) -> String {
-    format!("{} {} {}", WD_SHORT[wd(d)], d.day(), MON_SHORT[d.month0() as usize])
+    format!(
+        "{} {} {}",
+        WD_SHORT[wd(d)],
+        d.day(),
+        MON_SHORT[d.month0() as usize]
+    )
 }
 
 /// When a task is due: "Sat 12 Dec, 17:00", or "Sat 12 Dec" for a date.

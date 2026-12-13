@@ -36,8 +36,13 @@ pub fn start() -> Task<Message> {
         return Task::none();
     }
     // ICEDCAL_SNAPSHOT_WAIT gives a first sync time to finish.
-    let wait = std::env::var("ICEDCAL_SNAPSHOT_WAIT").ok().and_then(|s| s.parse().ok()).unwrap_or(1500);
-    Task::perform(tokio::time::sleep(Duration::from_millis(wait)), |_| Message::SnapshotSteps)
+    let wait = std::env::var("ICEDCAL_SNAPSHOT_WAIT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1500);
+    Task::perform(tokio::time::sleep(Duration::from_millis(wait)), |_| {
+        Message::SnapshotSteps
+    })
 }
 
 pub fn run_steps(app: &mut App) -> Task<Message> {
@@ -54,7 +59,9 @@ pub fn run_steps(app: &mut App) -> Task<Message> {
             "del" => key(Key::Named(Named::Delete)),
             s if s.starts_with("wait:") => {
                 let ms = s[5..].parse().unwrap_or(1000);
-                tasks.push(Task::perform(tokio::time::sleep(Duration::from_millis(ms)), |_| ()).discard());
+                tasks.push(
+                    Task::perform(tokio::time::sleep(Duration::from_millis(ms)), |_| ()).discard(),
+                );
                 continue;
             }
             "enter" => key(Key::Named(Named::Enter)),
@@ -78,7 +85,10 @@ pub fn run_steps(app: &mut App) -> Task<Message> {
             s if s.starts_with("select") || s.starts_with("open") => {
                 let named = s.split_once(':').map(|(_, t)| t.replace('_', " "));
                 let found = match &named {
-                    Some(t) => app.instances.iter().find(|i| i.title.starts_with(t.as_str())),
+                    Some(t) => app
+                        .instances
+                        .iter()
+                        .find(|i| i.title.starts_with(t.as_str())),
                     None => app
                         .instances
                         .iter()
@@ -115,7 +125,12 @@ pub fn run_steps(app: &mut App) -> Task<Message> {
                 }
                 if &s[9..] == "calendars" {
                     // Open the colour picker of the first account calendar, if any.
-                    let cal = app.store.calendars.iter().find(|c| c.account.is_some()).or(app.store.calendars.first());
+                    let cal = app
+                        .store
+                        .calendars
+                        .iter()
+                        .find(|c| c.account.is_some())
+                        .or(app.store.calendars.first());
                     if let Some(id) = cal.map(|c| c.id.clone()) {
                         tasks.push(app.update(Message::Settings(SetMsg::ColorOpen(id))));
                     }

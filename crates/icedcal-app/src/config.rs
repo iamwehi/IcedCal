@@ -52,13 +52,61 @@ macro_rules! palette_fields {
 }
 
 palette_fields!(
-    bg_dim, bg0, bg1, bg2, bg3, bg4, bg5, bg_visual, bg_red, bg_yellow, bg_green, bg_blue,
-    bg_purple, fg, red, orange, yellow, green, aqua, blue, purple, grey0, grey1, grey2,
-    surface, surface_sunken, surface_raised, text, text_muted, text_faint, line_faint, line,
-    line_strong, border_control, fill_hover, fill_hover_raised, primary, on_primary, selection,
-    today_fill, now, focus, scrim, cal_red_fill, cal_red_mark, cal_yellow_fill, cal_yellow_mark,
-    cal_green_fill, cal_green_mark, cal_blue_fill, cal_blue_mark, cal_purple_fill,
-    cal_purple_mark, cal_grey_fill, cal_grey_mark,
+    bg_dim,
+    bg0,
+    bg1,
+    bg2,
+    bg3,
+    bg4,
+    bg5,
+    bg_visual,
+    bg_red,
+    bg_yellow,
+    bg_green,
+    bg_blue,
+    bg_purple,
+    fg,
+    red,
+    orange,
+    yellow,
+    green,
+    aqua,
+    blue,
+    purple,
+    grey0,
+    grey1,
+    grey2,
+    surface,
+    surface_sunken,
+    surface_raised,
+    text,
+    text_muted,
+    text_faint,
+    line_faint,
+    line,
+    line_strong,
+    border_control,
+    fill_hover,
+    fill_hover_raised,
+    primary,
+    on_primary,
+    selection,
+    today_fill,
+    now,
+    focus,
+    scrim,
+    cal_red_fill,
+    cal_red_mark,
+    cal_yellow_fill,
+    cal_yellow_mark,
+    cal_green_fill,
+    cal_green_mark,
+    cal_blue_fill,
+    cal_blue_mark,
+    cal_purple_fill,
+    cal_purple_mark,
+    cal_grey_fill,
+    cal_grey_mark,
 );
 
 /// The Everforest base colours. Every other token is a role, and in each built-in theme
@@ -90,7 +138,13 @@ impl AccountDef {
     /// Stable while the server and user stay the same, so a rename keeps the local copy.
     pub fn id(&self) -> String {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for b in self.url.trim_end_matches('/').bytes().chain([b'\n']).chain(self.username.bytes()) {
+        for b in self
+            .url
+            .trim_end_matches('/')
+            .bytes()
+            .chain([b'\n'])
+            .chain(self.username.bytes())
+        {
             h ^= b as u64;
             h = h.wrapping_mul(0x100_0000_01b3);
         }
@@ -153,8 +207,14 @@ impl Config {
     pub fn theme_options(&self) -> Vec<ThemeOption> {
         ThemeId::ALL
             .into_iter()
-            .map(|t| ThemeOption { key: theme_key(t).into(), name: t.label().into() })
-            .chain(self.themes.iter().map(|t| ThemeOption { key: t.key.clone(), name: t.name.clone() }))
+            .map(|t| ThemeOption {
+                key: theme_key(t).into(),
+                name: t.label().into(),
+            })
+            .chain(self.themes.iter().map(|t| ThemeOption {
+                key: t.key.clone(),
+                name: t.name.clone(),
+            }))
             .collect()
     }
 
@@ -167,7 +227,9 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> Result<Config, String> {
-        let doc: DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| one_line(&e.to_string()))?;
+        let doc: DocumentMut = text
+            .parse()
+            .map_err(|e: toml_edit::TomlError| one_line(&e.to_string()))?;
         let mut cfg = Config::default();
         let mut problems = Vec::new();
         let str_of = |item: &Item, key: &str, problems: &mut Vec<String>| -> Option<String> {
@@ -185,7 +247,10 @@ impl Config {
         let root = doc.as_item();
 
         if let Some(raw) = str_of(root, "week_start", &mut problems) {
-            match WD_LONG.iter().position(|d| d.eq_ignore_ascii_case(raw.trim())) {
+            match WD_LONG
+                .iter()
+                .position(|d| d.eq_ignore_ascii_case(raw.trim()))
+            {
                 Some(i) => cfg.week_start = i,
                 None => problems.push(format!("week_start: \"{raw}\" is not a weekday")),
             }
@@ -225,27 +290,39 @@ impl Config {
 
         if let Some(accounts) = root.get("accounts") {
             match accounts.as_array_of_tables() {
-                None => problems.push("`accounts` should be written as [[accounts]] sections".into()),
+                None => {
+                    problems.push("`accounts` should be written as [[accounts]] sections".into())
+                }
                 Some(list) => {
                     for (i, t) in list.iter().enumerate() {
                         let item = Item::Table(t.clone());
-                        let mut field = |k: &str| str_of(&item, k, &mut problems).unwrap_or_default();
+                        let mut field =
+                            |k: &str| str_of(&item, k, &mut problems).unwrap_or_default();
                         let acc = AccountDef {
                             name: field("name"),
                             url: field("url"),
                             username: field("username"),
                             password: field("password"),
                         };
-                        let label = if acc.name.is_empty() { format!("account {}", i + 1) } else { acc.name.clone() };
+                        let label = if acc.name.is_empty() {
+                            format!("account {}", i + 1)
+                        } else {
+                            acc.name.clone()
+                        };
                         if acc.url.trim().is_empty() {
                             problems.push(format!("{label}: `url` is missing"));
                         } else if url::Url::parse(acc.url.trim()).is_err() {
                             problems.push(format!("{label}: \"{}\" is not a URL", acc.url));
                         } else if cfg.accounts.iter().any(|a| a.id() == acc.id()) {
-                            problems.push(format!("{label}: the same server and user appear twice"));
+                            problems
+                                .push(format!("{label}: the same server and user appear twice"));
                         } else {
                             cfg.accounts.push(AccountDef {
-                                name: if acc.name.is_empty() { host_of(&acc.url) } else { acc.name },
+                                name: if acc.name.is_empty() {
+                                    host_of(&acc.url)
+                                } else {
+                                    acc.name
+                                },
                                 ..acc
                             });
                         }
@@ -262,7 +339,8 @@ impl Config {
                         match k {
                             "notifications" => match v.as_bool() {
                                 Some(b) => cfg.reminders.notify = b,
-                                None => problems.push("reminders.notifications should be true or false".into()),
+                                None => problems
+                                    .push("reminders.notifications should be true or false".into()),
                             },
                             "timed" | "all_day" => {
                                 let parsed = match v.as_str() {
@@ -284,7 +362,16 @@ impl Config {
         }
 
         for key in doc.as_table().iter().map(|(k, _)| k) {
-            if !["theme", "week_start", "clock", "themes", "accounts", "reminders"].contains(&key) {
+            if ![
+                "theme",
+                "week_start",
+                "clock",
+                "themes",
+                "accounts",
+                "reminders",
+            ]
+            .contains(&key)
+            {
                 problems.push(format!("unknown setting `{key}`"));
             }
         }
@@ -298,14 +385,18 @@ fn custom_theme(key: &str, def: &Item) -> Result<(CustomTheme, Vec<String>), Str
         .as_table_like()
         .ok_or_else(|| format!("themes.{key} should be a table"))?;
     if ThemeId::ALL.into_iter().any(|b| theme_key(b) == key) {
-        return Err(format!("themes.{key}: that name belongs to a built-in theme"));
+        return Err(format!(
+            "themes.{key}: that name belongs to a built-in theme"
+        ));
     }
     let mut warnings = Vec::new();
     let base_key = t.get("base").and_then(|v| v.as_str()).unwrap_or("dark");
     let base = match ThemeId::ALL.into_iter().find(|b| theme_key(*b) == base_key) {
         Some(b) => *b.palette(),
         None => {
-            warnings.push(format!("themes.{key}: base \"{base_key}\" is not a built-in theme; using dark"));
+            warnings.push(format!(
+                "themes.{key}: base \"{base_key}\" is not a built-in theme; using dark"
+            ));
             *ThemeId::Dark.palette()
         }
     };
@@ -321,7 +412,9 @@ fn custom_theme(key: &str, def: &Item) -> Result<(CustomTheme, Vec<String>), Str
         };
         match v.as_str().and_then(parse_hex) {
             Some(c) => overrides.push((name, c)),
-            None => warnings.push(format!("themes.{key}.{k}: expected a colour like \"#a7c080\"")),
+            None => warnings.push(format!(
+                "themes.{key}.{k}: expected a colour like \"#a7c080\""
+            )),
         }
     }
     let name = t
@@ -330,7 +423,11 @@ fn custom_theme(key: &str, def: &Item) -> Result<(CustomTheme, Vec<String>), Str
         .map(str::to_string)
         .unwrap_or_else(|| key.to_string());
     Ok((
-        CustomTheme { key: key.to_string(), name, palette: intern(derive(&base, &overrides)) },
+        CustomTheme {
+            key: key.to_string(),
+            name,
+            palette: intern(derive(&base, &overrides)),
+        },
         warnings,
     ))
 }
@@ -353,7 +450,10 @@ pub fn derive(base: &Palette, overrides: &[(&str, Rgba)]) -> Palette {
             (bc.r, bc.g, bc.b) == (was.r, was.g, was.b)
         });
         if let Some(c) = source.and_then(|b| set(b)) {
-            *field_mut(&mut out, role).expect("a role") = Rgba { a: was.a * c.a, ..c };
+            *field_mut(&mut out, role).expect("a role") = Rgba {
+                a: was.a * c.a,
+                ..c
+            };
         }
     }
     out
@@ -380,7 +480,11 @@ pub fn host_of(u: &str) -> String {
 }
 
 fn one_line(s: &str) -> String {
-    s.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
+    s.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 // -- the file ---------------------------------------------------------------------------
@@ -428,17 +532,29 @@ all_day = "none"        # added to new all-day events: "none", a time on the day
 
 impl ConfigFile {
     pub fn on_disk(path: PathBuf) -> Self {
-        ConfigFile { path: Some(path), memory: String::new(), seen: None }
+        ConfigFile {
+            path: Some(path),
+            memory: String::new(),
+            seen: None,
+        }
     }
 
     /// Kept in memory, starting from `path`'s text if there is such a file.
     pub fn in_memory(path: Option<&Path>) -> Self {
-        let memory = path.and_then(|p| fs::read_to_string(p).ok()).unwrap_or_else(|| TEMPLATE.to_string());
-        ConfigFile { path: None, memory, seen: None }
+        let memory = path
+            .and_then(|p| fs::read_to_string(p).ok())
+            .unwrap_or_else(|| TEMPLATE.to_string());
+        ConfigFile {
+            path: None,
+            memory,
+            seen: None,
+        }
     }
 
     fn mtime(&self) -> Option<SystemTime> {
-        fs::metadata(self.path.as_ref()?).and_then(|m| m.modified()).ok()
+        fs::metadata(self.path.as_ref()?)
+            .and_then(|m| m.modified())
+            .ok()
     }
 
     /// Whether the file changed since it was last read.
@@ -454,17 +570,22 @@ impl ConfigFile {
         if !path.exists() {
             let mut doc: DocumentMut = TEMPLATE.parse().expect("the template parses");
             first(&mut doc);
-            write_private(&path, &doc.to_string()).map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+            write_private(&path, &doc.to_string())
+                .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
         }
         self.seen = self.mtime();
-        let text = fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let text = fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         Config::parse(&text)
     }
 
     /// Change the file in place. Fails, writing nothing, if the file does not parse.
     pub fn edit(&mut self, f: impl FnOnce(&mut DocumentMut)) -> Result<(), String> {
         let Some(path) = self.path.clone() else {
-            let mut doc: DocumentMut = self.memory.parse().map_err(|e: toml_edit::TomlError| one_line(&e.to_string()))?;
+            let mut doc: DocumentMut = self
+                .memory
+                .parse()
+                .map_err(|e: toml_edit::TomlError| one_line(&e.to_string()))?;
             f(&mut doc);
             self.memory = doc.to_string();
             return Ok(());
@@ -474,11 +595,15 @@ impl ConfigFile {
             Err(e) if e.kind() == io::ErrorKind::NotFound => TEMPLATE.to_string(),
             Err(e) => return Err(format!("cannot read config.toml: {e}")),
         };
-        let mut doc: DocumentMut = text
-            .parse()
-            .map_err(|e: toml_edit::TomlError| format!("config.toml has a mistake, so it was not changed: {}", one_line(&e.to_string())))?;
+        let mut doc: DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| {
+            format!(
+                "config.toml has a mistake, so it was not changed: {}",
+                one_line(&e.to_string())
+            )
+        })?;
         f(&mut doc);
-        write_private(&path, &doc.to_string()).map_err(|e| format!("cannot write config.toml: {e}"))?;
+        write_private(&path, &doc.to_string())
+            .map_err(|e| format!("cannot write config.toml: {e}"))?;
         self.seen = self.mtime();
         Ok(())
     }
@@ -533,11 +658,18 @@ pub fn set_default_reminder(doc: &mut DocumentMut, all_day: bool, r: Option<&rem
 /// Replace the account whose id is `old` (or add one when `None`), keeping any keys of
 /// its section this window does not know.
 pub fn put_account(doc: &mut DocumentMut, old: Option<&str>, acc: &AccountDef) {
-    if doc.get("accounts").and_then(Item::as_array_of_tables).is_none() {
+    if doc
+        .get("accounts")
+        .and_then(Item::as_array_of_tables)
+        .is_none()
+    {
         doc["accounts"] = Item::ArrayOfTables(Default::default());
     }
     let list = doc["accounts"].as_array_of_tables_mut().expect("just made");
-    let pos = old.and_then(|id| list.iter().position(|t| account_id_of(t).as_deref() == Some(id)));
+    let pos = old.and_then(|id| {
+        list.iter()
+            .position(|t| account_id_of(t).as_deref() == Some(id))
+    });
     let mut fresh = Table::new();
     let t = match pos {
         Some(i) => list.get_mut(i).expect("in range"),
@@ -553,14 +685,30 @@ pub fn put_account(doc: &mut DocumentMut, old: Option<&str>, acc: &AccountDef) {
 }
 
 pub fn remove_account(doc: &mut DocumentMut, id: &str) {
-    if let Some(list) = doc.get_mut("accounts").and_then(Item::as_array_of_tables_mut) {
+    if let Some(list) = doc
+        .get_mut("accounts")
+        .and_then(Item::as_array_of_tables_mut)
+    {
         list.retain(|t| account_id_of(t).as_deref() != Some(id));
     }
 }
 
 fn account_id_of(t: &Table) -> Option<String> {
-    let s = |k: &str| t.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-    Some(AccountDef { name: String::new(), url: s("url"), username: s("username"), password: String::new() }.id())
+    let s = |k: &str| {
+        t.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    Some(
+        AccountDef {
+            name: String::new(),
+            url: s("url"),
+            username: s("username"),
+            password: String::new(),
+        }
+        .id(),
+    )
 }
 
 #[cfg(test)]
@@ -578,11 +726,26 @@ mod tests {
     #[test]
     fn reminder_settings() {
         use crate::reminders::Reminder;
-        let c = Config::parse("[reminders]\nnotifications = false\ntimed = \"1h\"\nall_day = \"1d 18:00\"\n").unwrap();
+        let c = Config::parse(
+            "[reminders]\nnotifications = false\ntimed = \"1h\"\nall_day = \"1d 18:00\"\n",
+        )
+        .unwrap();
         assert!(c.problems.is_empty(), "{:?}", c.problems);
         assert!(!c.reminders.notify);
-        assert_eq!(c.reminders.for_event(false), Some(&Reminder::Before { amount: 1, unit: reminders::Unit::Hours }));
-        assert_eq!(c.reminders.for_event(true), Some(&Reminder::DayAt { days: 1, minutes: 18 * 60 }));
+        assert_eq!(
+            c.reminders.for_event(false),
+            Some(&Reminder::Before {
+                amount: 1,
+                unit: reminders::Unit::Hours
+            })
+        );
+        assert_eq!(
+            c.reminders.for_event(true),
+            Some(&Reminder::DayAt {
+                days: 1,
+                minutes: 18 * 60
+            })
+        );
         let c = Config::parse("[reminders]\ntimed = \"soon\"\nall_day = 9\nloud = true\n").unwrap();
         assert_eq!(c.problems.len(), 3, "{:?}", c.problems);
         assert_eq!(c.reminders, Defaults::default());
@@ -590,14 +753,33 @@ mod tests {
         // Settings writes the table, made if missing, without touching the rest.
         let mut doc: DocumentMut = "theme = \"light\" # mine\n".parse().unwrap();
         set_notify(&mut doc, false);
-        set_default_reminder(&mut doc, true, Some(&Reminder::DayAt { days: 0, minutes: 540 }));
+        set_default_reminder(
+            &mut doc,
+            true,
+            Some(&Reminder::DayAt {
+                days: 0,
+                minutes: 540,
+            }),
+        );
         set_default_reminder(&mut doc, false, None);
         let text = doc.to_string();
-        assert!(text.contains("# mine") && text.contains("[reminders]"), "{text}");
+        assert!(
+            text.contains("# mine") && text.contains("[reminders]"),
+            "{text}"
+        );
         let c = Config::parse(&text).unwrap();
         assert!(c.problems.is_empty(), "{:?}", c.problems);
-        assert_eq!((c.reminders.notify, c.reminders.timed.clone()), (false, None));
-        assert_eq!(c.reminders.all_day, Some(Reminder::DayAt { days: 0, minutes: 540 }));
+        assert_eq!(
+            (c.reminders.notify, c.reminders.timed.clone()),
+            (false, None)
+        );
+        assert_eq!(
+            c.reminders.all_day,
+            Some(Reminder::DayAt {
+                days: 0,
+                minutes: 540
+            })
+        );
     }
 
     #[test]
@@ -651,10 +833,19 @@ url = "not a url"
     #[test]
     fn edits_keep_comments_and_replace_accounts() {
         let mut doc: DocumentMut = TEMPLATE.parse().unwrap();
-        let a = AccountDef { name: "Home".into(), url: "https://dav.example.com/".into(), username: "me".into(), password: "pw".into() };
+        let a = AccountDef {
+            name: "Home".into(),
+            url: "https://dav.example.com/".into(),
+            username: "me".into(),
+            password: "pw".into(),
+        };
         put_account(&mut doc, None, &a);
         set_theme(&mut doc, "light");
-        let renamed = AccountDef { name: "House".into(), password: "pw2".into(), ..a.clone() };
+        let renamed = AccountDef {
+            name: "House".into(),
+            password: "pw2".into(),
+            ..a.clone()
+        };
         put_account(&mut doc, Some(&a.id()), &renamed);
         let text = doc.to_string();
         assert!(text.contains("# IcedCal configuration"));

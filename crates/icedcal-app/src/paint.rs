@@ -11,8 +11,8 @@ use iced::border::Radius;
 use iced::widget::canvas::{Frame, Path, Stroke, Text};
 use iced::{Color, Pixels, Point, Rectangle, Shadow, Size};
 
-use crate::style::{c, font_of, icon_handle};
 use crate::colors::Tint;
+use crate::style::{c, font_of, icon_handle};
 use crate::theme::{Palette, TextStyle, text as ts};
 
 // -- text -------------------------------------------------------------------------------

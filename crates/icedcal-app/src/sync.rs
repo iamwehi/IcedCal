@@ -7,8 +7,8 @@
 
 use std::collections::HashMap;
 
-use icedcal_core::{CalendarObject, ItemKind};
 use icedcal_core::caldav::{CalDavClient, CalendarPatch, Credentials, Error, SyncState};
+use icedcal_core::{CalendarObject, ItemKind};
 use url::Url;
 
 use crate::config::AccountDef;
@@ -71,7 +71,11 @@ impl Job {
     /// What `account` has to do, from the store.
     pub fn from_store(store: &Store, def: &AccountDef) -> Job {
         let account = def.id();
-        let mine = |cal: &str| store.calendar(cal).filter(|c| c.account.as_deref() == Some(account.as_str()));
+        let mine = |cal: &str| {
+            store
+                .calendar(cal)
+                .filter(|c| c.account.as_deref() == Some(account.as_str()))
+        };
         let states = store
             .calendars
             .iter()
@@ -96,16 +100,32 @@ impl Job {
             .iter()
             .filter(|c| c.account.as_deref() == Some(account.as_str()) && c.color_unsent)
             .filter_map(|c| match c.color {
-                crate::colors::Tint::Rgb(rgb) => Some((c.id.clone(), c.href.clone()?, crate::colors::hex(rgb))),
-                named => Some((c.id.clone(), c.href.clone()?, crate::colors::hex(named.mark(crate::theme::ThemeId::Dark.palette())))),
+                crate::colors::Tint::Rgb(rgb) => {
+                    Some((c.id.clone(), c.href.clone()?, crate::colors::hex(rgb)))
+                }
+                named => Some((
+                    c.id.clone(),
+                    c.href.clone()?,
+                    crate::colors::hex(named.mark(crate::theme::ThemeId::Dark.palette())),
+                )),
             })
             .collect();
-        Job { account: account.clone(), def: def.clone(), states, uploads, deletes: store.tombstones(&account), colors }
+        Job {
+            account: account.clone(),
+            def: def.clone(),
+            states,
+            uploads,
+            deletes: store.tombstones(&account),
+            colors,
+        }
     }
 }
 
 pub async fn run(job: Job) -> Report {
-    let mut report = Report { account: job.account.clone(), ..Report::default() };
+    let mut report = Report {
+        account: job.account.clone(),
+        ..Report::default()
+    };
     if let Err(e) = steps(job, &mut report).await {
         report.error = Some(describe(&e));
     }
@@ -124,7 +144,11 @@ async fn steps(job: Job, report: &mut Report) -> Result<(), Error> {
     for home in &account.calendar_homes {
         for c in client.list_calendars(home).await? {
             let useful = c.supports(ItemKind::Event) || c.supports(ItemKind::Todo);
-            if useful && !calendars.iter().any(|k: &icedcal_core::caldav::Calendar| k.href == c.href) {
+            if useful
+                && !calendars
+                    .iter()
+                    .any(|k: &icedcal_core::caldav::Calendar| k.href == c.href)
+            {
                 calendars.push(c);
             }
         }
@@ -148,7 +172,10 @@ async fn steps(job: Job, report: &mut Report) -> Result<(), Error> {
 
     for (id, href, color) in &job.colors {
         if on_server(href) {
-            let patch = CalendarPatch { color: Some(Some(color.clone())), ..CalendarPatch::default() };
+            let patch = CalendarPatch {
+                color: Some(Some(color.clone())),
+                ..CalendarPatch::default()
+            };
             client.update_calendar(&Url::parse(href)?, &patch).await?;
         }
         report.colors_sent.push(id.clone());
@@ -171,25 +198,42 @@ async fn steps(job: Job, report: &mut Report) -> Result<(), Error> {
             continue;
         }
         let result = match &u.remote {
-            Some(r) => match client.update_object(&Url::parse(&r.href)?, r.etag.as_deref(), &u.obj).await {
-                Ok(etag) => Uploaded::Stored(Remote { href: r.href.clone(), etag }),
+            Some(r) => match client
+                .update_object(&Url::parse(&r.href)?, r.etag.as_deref(), &u.obj)
+                .await
+            {
+                Ok(etag) => Uploaded::Stored(Remote {
+                    href: r.href.clone(),
+                    etag,
+                }),
                 Err(Error::PreconditionFailed(_)) => Uploaded::Lost(r.href.clone()),
                 Err(Error::NotFound(_)) => Uploaded::Gone,
                 Err(e) => return Err(e),
             },
-            None => match client.create_object(&Url::parse(&u.calendar_href)?, &u.obj).await {
-                Ok(o) => Uploaded::Stored(Remote { href: o.href.to_string(), etag: o.etag }),
+            None => match client
+                .create_object(&Url::parse(&u.calendar_href)?, &u.obj)
+                .await
+            {
+                Ok(o) => Uploaded::Stored(Remote {
+                    href: o.href.to_string(),
+                    etag: o.etag,
+                }),
                 Err(Error::PreconditionFailed(href)) => Uploaded::Lost(href.to_string()),
                 Err(e) => return Err(e),
             },
         };
         let state = states.entry(u.calendar_href.clone()).or_default();
         match &result {
-            Uploaded::Stored(Remote { href, etag: Some(etag) }) => {
+            Uploaded::Stored(Remote {
+                href,
+                etag: Some(etag),
+            }) => {
                 state.etags.insert(href.clone(), etag.clone());
             }
             // No ETag back means the server changed what it stored: fetch it again.
-            Uploaded::Stored(Remote { href, etag: None }) | Uploaded::Lost(href) => forget(&mut states, href),
+            Uploaded::Stored(Remote { href, etag: None }) | Uploaded::Lost(href) => {
+                forget(&mut states, href)
+            }
             Uploaded::Gone => {}
         }
         report.uploads.push((u.entry, u.rev, result));
@@ -208,7 +252,9 @@ async fn steps(job: Job, report: &mut Report) -> Result<(), Error> {
         };
         for o in &changes.upserted {
             match o.parse() {
-                Ok(obj) => pulled.upserted.push((o.href.to_string(), o.etag.clone(), obj)),
+                Ok(obj) => pulled
+                    .upserted
+                    .push((o.href.to_string(), o.etag.clone(), obj)),
                 Err(_) => pulled.unreadable += 1,
             }
         }
@@ -284,7 +330,11 @@ fn to_core(s: &CalState) -> SyncState {
     SyncState {
         sync_token: s.sync_token.clone(),
         ctag: s.ctag.clone(),
-        etags: s.etags.iter().filter_map(|(h, e)| Some((Url::parse(h).ok()?, e.clone()))).collect(),
+        etags: s
+            .etags
+            .iter()
+            .filter_map(|(h, e)| Some((Url::parse(h).ok()?, e.clone())))
+            .collect(),
     }
 }
 
@@ -292,7 +342,11 @@ fn from_core(s: &SyncState) -> CalState {
     CalState {
         sync_token: s.sync_token.clone(),
         ctag: s.ctag.clone(),
-        etags: s.etags.iter().map(|(h, e)| (h.to_string(), e.clone())).collect(),
+        etags: s
+            .etags
+            .iter()
+            .map(|(h, e)| (h.to_string(), e.clone()))
+            .collect(),
     }
 }
 
@@ -300,7 +354,9 @@ fn from_core(s: &SyncState) -> CalState {
 pub fn describe(e: &Error) -> String {
     match e {
         Error::Unauthorized => "The server did not accept the username or password.".into(),
-        Error::Http(e) if e.is_connect() || e.is_timeout() => "The server cannot be reached.".into(),
+        Error::Http(e) if e.is_connect() || e.is_timeout() => {
+            "The server cannot be reached.".into()
+        }
         Error::Http(_) => "The connection to the server failed.".into(),
         Error::NotCalDav(_) => "There are no calendars at this address.".into(),
         Error::Url(_) => "The server address is not a valid URL.".into(),
@@ -308,7 +364,9 @@ pub fn describe(e: &Error) -> String {
         other => {
             let s = other.to_string();
             let mut c = s.chars();
-            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or(s)
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect())
+                .unwrap_or(s)
         }
     }
 }
@@ -355,13 +413,32 @@ mod live {
         let def = AccountDef {
             name: "Test".into(),
             url,
-            username: std::env::var("ICEDCAL_TEST_CALDAV_USER").unwrap_or_else(|_| "icedcal-app".into()),
-            password: std::env::var("ICEDCAL_TEST_CALDAV_PASSWORD").unwrap_or_else(|_| "icedcal".into()),
+            username: std::env::var("ICEDCAL_TEST_CALDAV_USER")
+                .unwrap_or_else(|_| "icedcal-app".into()),
+            password: std::env::var("ICEDCAL_TEST_CALDAV_PASSWORD")
+                .unwrap_or_else(|_| "icedcal".into()),
         };
-        let client = CalDavClient::new(Credentials::Basic { username: def.username.clone(), password: def.password.clone() }).unwrap();
-        let home = client.discover(&Url::parse(&def.url).unwrap()).await.unwrap().calendar_homes[0].clone();
+        let client = CalDavClient::new(Credentials::Basic {
+            username: def.username.clone(),
+            password: def.password.clone(),
+        })
+        .unwrap();
+        let home = client
+            .discover(&Url::parse(&def.url).unwrap())
+            .await
+            .unwrap()
+            .calendar_homes[0]
+            .clone();
         let cal_url = client
-            .create_calendar(&home, &NewCalendar { display_name: "App test".into(), color: Some("#e69875".into()), description: None, components: vec![] })
+            .create_calendar(
+                &home,
+                &NewCalendar {
+                    display_name: "App test".into(),
+                    color: Some("#e69875".into()),
+                    description: None,
+                    components: vec![],
+                },
+            )
             .await
             .unwrap();
         let outcome = tokio::spawn(scenario(def, client.clone(), cal_url.clone())).await;
@@ -382,11 +459,22 @@ mod live {
         let def = AccountDef {
             name: "Test".into(),
             url,
-            username: std::env::var("ICEDCAL_TEST_CALDAV_USER").unwrap_or_else(|_| "icedcal-tasks".into()),
-            password: std::env::var("ICEDCAL_TEST_CALDAV_PASSWORD").unwrap_or_else(|_| "icedcal".into()),
+            username: std::env::var("ICEDCAL_TEST_CALDAV_USER")
+                .unwrap_or_else(|_| "icedcal-tasks".into()),
+            password: std::env::var("ICEDCAL_TEST_CALDAV_PASSWORD")
+                .unwrap_or_else(|_| "icedcal".into()),
         };
-        let client = CalDavClient::new(Credentials::Basic { username: def.username.clone(), password: def.password.clone() }).unwrap();
-        let home = client.discover(&Url::parse(&def.url).unwrap()).await.unwrap().calendar_homes[0].clone();
+        let client = CalDavClient::new(Credentials::Basic {
+            username: def.username.clone(),
+            password: def.password.clone(),
+        })
+        .unwrap();
+        let home = client
+            .discover(&Url::parse(&def.url).unwrap())
+            .await
+            .unwrap()
+            .calendar_homes[0]
+            .clone();
         let new = NewCalendar {
             display_name: "Errands".into(),
             color: None,
@@ -406,21 +494,51 @@ mod live {
         let mut store = Store::in_memory(Vec::new(), Vec::new());
         round(&mut store, &def).await;
         let cal = remote_calendar_id(&def.id(), cal_url.as_str());
-        let c = store.calendar(&cal).expect("the task list is listed").clone();
+        let c = store
+            .calendar(&cal)
+            .expect("the task list is listed")
+            .clone();
         assert!(c.todos && !c.events, "a task-only list: {c:?}");
 
-        let id = store.add(&cal, crate::store::new_task("Buy stamps", Some(dt("2026-12-14 00:00")), true, "", None, Some(1), tz));
+        let id = store.add(
+            &cal,
+            crate::store::new_task(
+                "Buy stamps",
+                Some(dt("2026-12-14 00:00")),
+                true,
+                "",
+                None,
+                Some(1),
+                tz,
+            ),
+        );
         assert_eq!(round(&mut store, &def).await, Taken::default());
         let href = Url::parse(&store.remote(&id).unwrap().href).unwrap();
         let ics = client.get_object(&href).await.unwrap().ics;
-        assert!(ics.contains("BEGIN:VTODO") && ics.contains("DUE;VALUE=DATE:20261214"), "{ics}");
+        assert!(
+            ics.contains("BEGIN:VTODO") && ics.contains("DUE;VALUE=DATE:20261214"),
+            "{ics}"
+        );
 
-        let done = store.entry(&id).unwrap().obj.set_todo_done(None, true, tz).unwrap();
+        let done = store
+            .entry(&id)
+            .unwrap()
+            .obj
+            .set_todo_done(None, true, tz)
+            .unwrap();
         store.apply(&id, done, None);
         round(&mut store, &def).await;
-        assert!(client.get_object(&href).await.unwrap().ics.contains("STATUS:COMPLETED"));
+        assert!(
+            client
+                .get_object(&href)
+                .await
+                .unwrap()
+                .ics
+                .contains("STATUS:COMPLETED")
+        );
 
-        let theirs = icedcal_core::CalendarObject::new(icedcal_core::Item::new_todo("Post the letter"));
+        let theirs =
+            icedcal_core::CalendarObject::new(icedcal_core::Item::new_todo("Post the letter"));
         client.create_object(&cal_url, &theirs).await.unwrap();
         round(&mut store, &def).await;
         let now = chrono::Utc::now();
@@ -439,26 +557,53 @@ mod live {
         let dir = std::env::temp_dir().join(format!("icedcal-live-{}", uuid::Uuid::new_v4()));
         let mut store = Store::open(&dir).unwrap();
         let acc = def.id();
-        let obj = |t: &str| new_object(t, dt("2026-12-14 18:00"), dt("2026-12-14 19:00"), false, "", "", None, tz);
+        let obj = |t: &str| {
+            new_object(
+                t,
+                dt("2026-12-14 18:00"),
+                dt("2026-12-14 19:00"),
+                false,
+                "",
+                "",
+                None,
+                tz,
+            )
+        };
 
         // The calendar turns up, with the server's colour.
         round(&mut store, &def).await;
         let cal = remote_calendar_id(&acc, cal_url.as_str());
-        let c = store.calendar(&cal).expect("the test calendar is listed").clone();
-        assert_eq!((c.name.as_str(), c.color), ("App test", Tint::parse("#e69875").unwrap()));
+        let c = store
+            .calendar(&cal)
+            .expect("the test calendar is listed")
+            .clone();
+        assert_eq!(
+            (c.name.as_str(), c.color),
+            ("App test", Tint::parse("#e69875").unwrap())
+        );
 
         // Made here: it goes up.
         let gym = store.add(&cal, obj("Gym"));
         assert_eq!(round(&mut store, &def).await, Taken::default());
         assert!(store.accounts_to_push().is_empty());
         let href = Url::parse(&store.remote(&gym).unwrap().href).unwrap();
-        assert!(client.get_object(&href).await.unwrap().ics.contains("SUMMARY:Gym"));
+        assert!(
+            client
+                .get_object(&href)
+                .await
+                .unwrap()
+                .ics
+                .contains("SUMMARY:Gym")
+        );
 
         // Changed there: it comes down.
         let mut there = client.get_object(&href).await.unwrap();
         let mut changed = there.parse().unwrap();
         changed.items[0].set_summary(Some("Gym (moved)"));
-        let etag = client.update_object(&href, there.etag.as_deref(), &changed).await.unwrap();
+        let etag = client
+            .update_object(&href, there.etag.as_deref(), &changed)
+            .await
+            .unwrap();
         there.etag = etag;
         assert_eq!(round(&mut store, &def).await, Taken::default());
         assert_eq!(titles(&store, &cal), ["Gym (moved)"]);
@@ -468,8 +613,18 @@ mod live {
         mine.items[0].set_summary(Some("Mine"));
         let mut theirs = changed.clone();
         theirs.items[0].set_summary(Some("Theirs"));
-        client.update_object(&href, there.etag.as_deref(), &theirs).await.unwrap();
-        store.apply(&gym, icedcal_core::EditOutcome { updated: Some(mine), created: None }, None);
+        client
+            .update_object(&href, there.etag.as_deref(), &theirs)
+            .await
+            .unwrap();
+        store.apply(
+            &gym,
+            icedcal_core::EditOutcome {
+                updated: Some(mine),
+                created: None,
+            },
+            None,
+        );
         assert_eq!(round(&mut store, &def).await.lost, 1);
         assert_eq!(titles(&store, &cal), ["Theirs"]);
         assert!(store.accounts_to_push().is_empty());
@@ -478,7 +633,13 @@ mod live {
         store.set_color(&cal, Tint::Named(CalColor::Purple));
         round(&mut store, &def).await;
         let listed = client.get_calendar(&cal_url).await.unwrap();
-        assert!(listed.color.unwrap_or_default().to_lowercase().starts_with("#d699b6"));
+        assert!(
+            listed
+                .color
+                .unwrap_or_default()
+                .to_lowercase()
+                .starts_with("#d699b6")
+        );
 
         // Moved to a calendar on this computer: it leaves the server.
         let run_id = store.add(&cal, obj("Run"));

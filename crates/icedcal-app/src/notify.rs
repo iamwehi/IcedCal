@@ -45,7 +45,11 @@ pub struct Due {
 
 impl Due {
     pub fn title(&self) -> String {
-        if self.title.trim().is_empty() { "No title".into() } else { self.title.clone() }
+        if self.title.trim().is_empty() {
+            "No title".into()
+        } else {
+            self.title.clone()
+        }
     }
 
     /// "Mon 14 Dec, 10:00 – 11:00" ("Due Mon 14 Dec, 10:00" for a task), and the place
@@ -103,7 +107,15 @@ impl Reminders {
             .and_then(|s| DateTime::from_timestamp(s.checked, 0))
             .filter(|t| *t <= now)
             .unwrap_or(now);
-        Reminders { checked, saved: checked, path, key: None, from: now, to: now, due: Vec::new() }
+        Reminders {
+            checked,
+            saved: checked,
+            path,
+            key: None,
+            from: now,
+            to: now,
+            due: Vec::new(),
+        }
     }
 
     /// The reminders that came due since the last check, oldest first. Late ones
@@ -116,7 +128,12 @@ impl Reminders {
         }
         let key = Key {
             version: store.version(),
-            visible: store.calendars.iter().filter(|c| c.visible).map(|c| c.id.clone()).collect(),
+            visible: store
+                .calendars
+                .iter()
+                .filter(|c| c.visible)
+                .map(|c| c.id.clone())
+                .collect(),
             tz,
         };
         if self.key.as_ref() != Some(&key) || since < self.from || now >= self.to {
@@ -153,9 +170,15 @@ impl Reminders {
     fn save(&mut self) {
         self.saved = self.checked;
         if let Some(p) = &self.path {
-            let text = serde_json::to_vec(&Saved { checked: self.checked.timestamp() }).unwrap_or_default();
+            let text = serde_json::to_vec(&Saved {
+                checked: self.checked.timestamp(),
+            })
+            .unwrap_or_default();
             let tmp = p.with_extension("json.tmp");
-            if fs::write(&tmp, text).and_then(|_| fs::rename(&tmp, p)).is_err() {
+            if fs::write(&tmp, text)
+                .and_then(|_| fs::rename(&tmp, p))
+                .is_err()
+            {
                 eprintln!("icedcal: cannot write {}", p.display());
             }
         }
@@ -185,7 +208,9 @@ fn upcoming(store: &Store, tz: Tz, from: DateTime<Utc>, to: DateTime<Utc>) -> Ve
             out.push(Due {
                 at: a.at,
                 entry: e.id.clone(),
-                rid: occ.and_then(|o| o.recurrence_id.as_ref()).map(icedcal_core::IcalTime::recurrence_key),
+                rid: occ
+                    .and_then(|o| o.recurrence_id.as_ref())
+                    .map(icedcal_core::IcalTime::recurrence_key),
                 title: item.summary().unwrap_or_default(),
                 location: item.location().unwrap_or_default(),
                 start: start.map(|t| local_of(t, tz)),
@@ -238,13 +263,25 @@ mod tests {
                 obj.items[0].set_alarms(
                     triggers
                         .iter()
-                        .map(|t| Alarm::display(Trigger::from_start(IcalDuration::parse(t).unwrap()), "Reminder"))
+                        .map(|t| {
+                            Alarm::display(
+                                Trigger::from_start(IcalDuration::parse(t).unwrap()),
+                                "Reminder",
+                            )
+                        })
                         .collect(),
                 );
-                Entry { id: format!("e{i}"), calendar: "c".into(), obj }
+                Entry {
+                    id: format!("e{i}"),
+                    calendar: "c".into(),
+                    obj,
+                }
             })
             .collect();
-        Store::in_memory(vec![Calendar::local("c", "C", Tint::Named(CalColor::Green))], entries)
+        Store::in_memory(
+            vec![Calendar::local("c", "C", Tint::Named(CalColor::Green))],
+            entries,
+        )
     }
 
     fn at(tz: Tz, s: &str) -> DateTime<Utc> {
@@ -261,7 +298,12 @@ mod tests {
         let mut store = store_with(
             tz,
             &[
-                ("Standup", "2026-12-14 09:00", "2026-12-14 09:15", &["-PT10M", "PT0S"]),
+                (
+                    "Standup",
+                    "2026-12-14 09:00",
+                    "2026-12-14 09:15",
+                    &["-PT10M", "PT0S"],
+                ),
                 ("Lunch", "2026-12-14 12:00", "2026-12-14 13:00", &["-PT30M"]),
             ],
         );
@@ -271,13 +313,19 @@ mod tests {
         assert_eq!(titles(&due), ["Standup"]);
         assert_eq!(due[0].body(true), "Mon 14 Dec, 09:00 – 09:15");
         assert!(r.check(&store, tz, at(tz, "2026-12-14 08:55")).is_empty());
-        assert_eq!(titles(&r.check(&store, tz, at(tz, "2026-12-14 09:00"))), ["Standup"]);
+        assert_eq!(
+            titles(&r.check(&store, tz, at(tz, "2026-12-14 09:00"))),
+            ["Standup"]
+        );
 
         // A change to the events is seen at the next check.
         store.calendars[0].visible = false;
         assert!(r.check(&store, tz, at(tz, "2026-12-14 11:31")).is_empty());
         store.calendars[0].visible = true;
-        assert!(r.check(&store, tz, at(tz, "2026-12-14 11:32")).is_empty(), "11:30 was passed while hidden");
+        assert!(
+            r.check(&store, tz, at(tz, "2026-12-14 11:32")).is_empty(),
+            "11:30 was passed while hidden"
+        );
     }
 
     /// A task's reminder counts from when it is due, and stops once it is done.
@@ -285,18 +333,52 @@ mod tests {
     fn tasks_remind_until_done() {
         use icedcal_core::Related;
         let tz: Tz = "Europe/Berlin".parse().unwrap();
-        let rule = crate::rules::Rule::from_rrule(&icedcal_core::RecurRule::parse("FREQ=DAILY"), dt("2026-12-14 00:00").date(), tz);
-        let mut obj = crate::store::new_task("Call back", Some(dt("2026-12-14 17:00")), false, "", rule.as_ref(), None, tz);
+        let rule = crate::rules::Rule::from_rrule(
+            &icedcal_core::RecurRule::parse("FREQ=DAILY"),
+            dt("2026-12-14 00:00").date(),
+            tz,
+        );
+        let mut obj = crate::store::new_task(
+            "Call back",
+            Some(dt("2026-12-14 17:00")),
+            false,
+            "",
+            rule.as_ref(),
+            None,
+            tz,
+        );
         let before = IcalDuration::parse("-PT15M").unwrap();
-        obj.items[0].set_alarms(vec![Alarm::display(Trigger::Relative { offset: before, related: Related::End }, "Reminder")]);
-        let day1 = obj.current_todo(at(tz, "2026-12-14 12:00"), tz).unwrap().unwrap().recurrence_id.unwrap();
-        let obj = obj.set_todo_done(Some(&day1), true, tz).unwrap().updated.unwrap();
+        obj.items[0].set_alarms(vec![Alarm::display(
+            Trigger::Relative {
+                offset: before,
+                related: Related::End,
+            },
+            "Reminder",
+        )]);
+        let day1 = obj
+            .current_todo(at(tz, "2026-12-14 12:00"), tz)
+            .unwrap()
+            .unwrap()
+            .recurrence_id
+            .unwrap();
+        let obj = obj
+            .set_todo_done(Some(&day1), true, tz)
+            .unwrap()
+            .updated
+            .unwrap();
         let store = Store::in_memory(
             vec![Calendar::local("c", "C", Tint::Named(CalColor::Green))],
-            vec![Entry { id: "t".into(), calendar: "c".into(), obj }],
+            vec![Entry {
+                id: "t".into(),
+                calendar: "c".into(),
+                obj,
+            }],
         );
         let mut r = Reminders::open(None, at(tz, "2026-12-14 12:00"));
-        assert!(r.check(&store, tz, at(tz, "2026-12-14 16:50")).is_empty(), "done for the 14th");
+        assert!(
+            r.check(&store, tz, at(tz, "2026-12-14 16:50")).is_empty(),
+            "done for the 14th"
+        );
         let due = r.check(&store, tz, at(tz, "2026-12-15 16:45"));
         assert_eq!(titles(&due), ["Call back"]);
         assert_eq!(due[0].body(true), "Due Tue 15 Dec, 17:00");
@@ -311,7 +393,12 @@ mod tests {
             tz,
             &[
                 ("Over", "2026-12-14 09:00", "2026-12-14 10:00", &["-PT10M"]),
-                ("Going on", "2026-12-14 10:30", "2026-12-14 12:00", &["-P1D", "-PT1H", "-PT10M"]),
+                (
+                    "Going on",
+                    "2026-12-14 10:30",
+                    "2026-12-14 12:00",
+                    &["-P1D", "-PT1H", "-PT10M"],
+                ),
             ],
         );
         let mut r = Reminders::open(Some(&dir), at(tz, "2026-12-13 08:00"));
@@ -324,7 +411,11 @@ mod tests {
         assert_eq!(due[0].at, at(tz, "2026-12-14 10:20"));
         // A fresh start has nothing to catch up on.
         let mut fresh = Reminders::open(None, at(tz, "2026-12-14 11:00"));
-        assert!(fresh.check(&store, tz, at(tz, "2026-12-14 11:00")).is_empty());
+        assert!(
+            fresh
+                .check(&store, tz, at(tz, "2026-12-14 11:00"))
+                .is_empty()
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 }

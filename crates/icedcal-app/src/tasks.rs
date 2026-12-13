@@ -69,8 +69,11 @@ pub fn grouped(tasks: &[Instance], now: NaiveDateTime) -> Vec<(Group, Vec<&Insta
     let rank = |t: &Instance| {
         let task = t.task.as_ref();
         (
-            task.and_then(|k| k.due).map(|d| (d.date(), !t.all_day, d.time())),
-            task.and_then(|k| k.priority).filter(|p| *p > 0).unwrap_or(10),
+            task.and_then(|k| k.due)
+                .map(|d| (d.date(), !t.all_day, d.time())),
+            task.and_then(|k| k.priority)
+                .filter(|p| *p > 0)
+                .unwrap_or(10),
             t.title.to_lowercase(),
         )
     };
@@ -104,7 +107,11 @@ fn due_words(due: NaiveDateTime, all_day: bool, now: NaiveDateTime, h24: bool) -
         d if d.year() == today.year() => fmt_day(d),
         d => fmt_date(d),
     };
-    if all_day { day } else { format!("{day}, {}", fmt_time(due, h24)) }
+    if all_day {
+        day
+    } else {
+        format!("{day}, {}", fmt_time(due, h24))
+    }
 }
 
 /// "!!!" for high, "!!" for medium, "!" for low.
@@ -130,20 +137,34 @@ impl App {
 
         let can_add = self.task_list().is_some();
         let mut draft = text_input(
-            if can_add { "Add a task" } else { "No calendar takes tasks" },
+            if can_add {
+                "Add a task"
+            } else {
+                "No calendar takes tasks"
+            },
             &self.task_draft,
         )
         .id(DRAFT_ID)
         .size(14)
-        .padding(Padding { top: 6.0, right: 10.0, bottom: 6.0, left: 32.0 })
+        .padding(Padding {
+            top: 6.0,
+            right: 10.0,
+            bottom: 6.0,
+            left: 32.0,
+        })
         .style(style::text_input_style(p, false));
         if can_add {
-            draft = draft.on_input(Message::TaskDraft).on_submit(Message::AddTask);
+            draft = draft
+                .on_input(Message::TaskDraft)
+                .on_submit(Message::AddTask);
         }
         let draft = iced::widget::stack![
             draft,
             container(icon("plus", 16.0, c(p.text_muted)))
-                .padding(Padding { left: 10.0, ..Padding::ZERO })
+                .padding(Padding {
+                    left: 10.0,
+                    ..Padding::ZERO
+                })
                 .center_y(32),
         ];
 
@@ -164,14 +185,17 @@ impl App {
                     continue;
                 }
             }
-            let mut title = row![styled(g.title(), ts::LABEL).color(c(if *g == Group::Overdue {
-                p.cal_red_mark
-            } else {
-                p.text_muted
-            }))]
+            let mut title = row![
+                styled(g.title(), ts::LABEL).color(c(if *g == Group::Overdue {
+                    p.cal_red_mark
+                } else {
+                    p.text_muted
+                }))
+            ]
             .spacing(6);
             if *g != Group::Done {
-                title = title.push(styled(items.len().to_string(), ts::CAPTION).color(c(p.text_faint)));
+                title =
+                    title.push(styled(items.len().to_string(), ts::CAPTION).color(c(p.text_faint)));
             }
             list = list.push(container(title).padding(Padding {
                 top: 12.0,
@@ -179,7 +203,11 @@ impl App {
                 left: 4.0,
                 ..Padding::ZERO
             }));
-            for t in items.iter().take(if *g == Group::Done { DONE_SHOWN } else { usize::MAX }) {
+            for t in items.iter().take(if *g == Group::Done {
+                DONE_SHOWN
+            } else {
+                usize::MAX
+            }) {
                 list = list.push(self.task_row(p, t));
             }
         }
@@ -196,23 +224,34 @@ impl App {
                         .padding([4, 4])
                         .style(button_style(p, Btn::Ghost)),
                 )
-                .padding(Padding { top: 12.0, ..Padding::ZERO }),
+                .padding(Padding {
+                    top: 12.0,
+                    ..Padding::ZERO
+                }),
             );
         }
 
         let content = column![
             head,
             draft,
-            scrollable(container(list).padding(Padding { right: 8.0, ..Padding::ZERO }))
-                .height(Length::Fill)
-                .style(style::scrollable_style(p)),
+            scrollable(container(list).padding(Padding {
+                right: 8.0,
+                ..Padding::ZERO
+            }))
+            .height(Length::Fill)
+            .style(style::scrollable_style(p)),
         ]
         .spacing(12)
         .height(Length::Fill);
         row![
             style::hairline(c(p.line_strong), false),
             container(content)
-                .padding(Padding { top: 12.0, right: 8.0, bottom: 12.0, left: 16.0 })
+                .padding(Padding {
+                    top: 12.0,
+                    right: 8.0,
+                    bottom: 12.0,
+                    left: 16.0
+                })
                 .width(size::TASKS_W - 1.0)
                 .height(Length::Fill)
                 .style(style::ground(c(p.surface_sunken))),
@@ -233,18 +272,37 @@ impl App {
             .center(18)
             .style(move |_| container::Style {
                 background: done.then_some(Background::Color(mark)),
-                border: Border { color: mark, width: 1.5, radius: radius::FULL.into() },
+                border: Border {
+                    color: mark,
+                    width: 1.5,
+                    radius: radius::FULL.into(),
+                },
                 ..container::Style::default()
             }),
         )
         .padding(3)
         .on_press(Message::TaskDone(t.id.clone(), !done))
         .style(button_style(p, Btn::Icon { active: false }));
-        let tick = widgets::tip(p, tick, if done { "Mark as not done" } else { "Mark as done" });
+        let tick = widgets::tip(
+            p,
+            tick,
+            if done {
+                "Mark as not done"
+            } else {
+                "Mark as done"
+            },
+        );
 
-        let title = if t.title.trim().is_empty() { "No title".to_string() } else { t.title.clone() };
-        let mut name = row![styled(title, ts::BODY).color(c(if done { p.text_muted } else { p.text }))
-            .width(Length::Fill)]
+        let title = if t.title.trim().is_empty() {
+            "No title".to_string()
+        } else {
+            t.title.clone()
+        };
+        let mut name = row![
+            styled(title, ts::BODY)
+                .color(c(if done { p.text_muted } else { p.text }))
+                .width(Length::Fill)
+        ]
         .spacing(6);
         if !done && let Some(m) = priority_marks(task.priority) {
             name = name.push(styled(m, weighted(ts::BODY_STRONG, 700)).color(c(p.cal_red_mark)));
@@ -253,12 +311,18 @@ impl App {
         let mut any = false;
         let overdue = task.is_overdue(t.all_day, self.now);
         let when = if done {
-            task.completed.map(|d| format!("Done {}", due_words(d, false, self.now, self.h24)))
+            task.completed
+                .map(|d| format!("Done {}", due_words(d, false, self.now, self.h24)))
         } else {
-            task.due.map(|d| due_words(d, t.all_day, self.now, self.h24))
+            task.due
+                .map(|d| due_words(d, t.all_day, self.now, self.h24))
         };
         if let Some(w) = when {
-            sub = sub.push(styled(w, ts::CAPTION).color(c(if overdue { p.cal_red_mark } else { p.text_muted })));
+            sub = sub.push(styled(w, ts::CAPTION).color(c(if overdue {
+                p.cal_red_mark
+            } else {
+                p.text_muted
+            })));
             any = true;
         }
         if t.recurring {
@@ -298,10 +362,19 @@ mod tests {
         NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()
     }
 
-    fn task(title: &str, due: Option<&str>, all_day: bool, status: TodoStatus, priority: Option<u8>) -> Instance {
+    fn task(
+        title: &str,
+        due: Option<&str>,
+        all_day: bool,
+        status: TodoStatus,
+        priority: Option<u8>,
+    ) -> Instance {
         let at = due.map(dt).unwrap_or_default();
         Instance {
-            id: InstanceId { entry: title.into(), rid: None },
+            id: InstanceId {
+                entry: title.into(),
+                rid: None,
+            },
             rid: None,
             calendar: "c".into(),
             color: Tint::Named(CalColor::Green),
@@ -330,13 +403,49 @@ mod tests {
         let now = dt("2026-12-13 12:00");
         let tasks = vec![
             task("later", Some("2026-12-20 00:00"), true, NeedsAction, None),
-            task("this morning", Some("2026-12-13 09:00"), false, NeedsAction, None),
-            task("tonight", Some("2026-12-13 18:00"), false, NeedsAction, None),
-            task("today, low", Some("2026-12-13 00:00"), true, NeedsAction, Some(9)),
-            task("today, high", Some("2026-12-13 00:00"), true, InProcess, Some(1)),
-            task("tomorrow", Some("2026-12-14 00:00"), true, NeedsAction, None),
+            task(
+                "this morning",
+                Some("2026-12-13 09:00"),
+                false,
+                NeedsAction,
+                None,
+            ),
+            task(
+                "tonight",
+                Some("2026-12-13 18:00"),
+                false,
+                NeedsAction,
+                None,
+            ),
+            task(
+                "today, low",
+                Some("2026-12-13 00:00"),
+                true,
+                NeedsAction,
+                Some(9),
+            ),
+            task(
+                "today, high",
+                Some("2026-12-13 00:00"),
+                true,
+                InProcess,
+                Some(1),
+            ),
+            task(
+                "tomorrow",
+                Some("2026-12-14 00:00"),
+                true,
+                NeedsAction,
+                None,
+            ),
             task("someday", None, true, NeedsAction, None),
-            task("yesterday", Some("2026-12-12 00:00"), true, NeedsAction, None),
+            task(
+                "yesterday",
+                Some("2026-12-12 00:00"),
+                true,
+                NeedsAction,
+                None,
+            ),
             task("done", Some("2026-12-01 00:00"), true, Completed, None),
             task("dropped", None, true, Cancelled, None),
         ];
@@ -355,7 +464,13 @@ mod tests {
                 (Group::Done, vec!["done", "dropped"]),
             ]
         );
-        assert_eq!(due_words(dt("2026-12-12 00:00"), true, now, true), "Yesterday");
-        assert_eq!(due_words(dt("2026-12-13 18:00"), false, now, true), "Today, 18:00");
+        assert_eq!(
+            due_words(dt("2026-12-12 00:00"), true, now, true),
+            "Yesterday"
+        );
+        assert_eq!(
+            due_words(dt("2026-12-13 18:00"), false, now, true),
+            "Today, 18:00"
+        );
     }
 }

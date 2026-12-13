@@ -4,9 +4,9 @@ use chrono::{Datelike, NaiveDate};
 use iced::widget::{Column, Row, button, column, container, row, space, stack, tooltip};
 use iced::{Alignment, Background, Border, Color, Element, Length, Shadow};
 
+use crate::colors::Tint;
 use crate::dates::{WD_LETTER, add_days, first_of_month, fmt_month, iso_week, start_of_week};
 use crate::style::{self, Btn, button_style, c, icon, styled, weighted};
-use crate::colors::Tint;
 use crate::theme::{Palette, TextStyle, radius, text as ts};
 
 /// A square button holding one icon; the label is its tooltip.

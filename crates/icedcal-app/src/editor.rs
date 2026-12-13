@@ -5,11 +5,11 @@ use std::fmt;
 
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
 use chrono_tz::Tz;
-use icedcal_core::{Alarm, ItemKind, Related};
 use iced::widget::{
     Id, button, column, container, pick_list, row, scrollable, space, text_editor, text_input,
 };
 use iced::{Alignment, Element, Length, Padding};
+use icedcal_core::{Alarm, ItemKind, Related};
 
 use crate::dates::{
     WD_LETTER, WD_LONG, add_days, add_months, at_minutes, day_diff, first_of_month, fmt_date,
@@ -246,7 +246,11 @@ impl Editor {
         reminders: ReminderSetup,
         task: Option<TaskSetup>,
     ) -> Self {
-        let kind = if task.is_some() { ItemKind::Todo } else { ItemKind::Event };
+        let kind = if task.is_some() {
+            ItemKind::Todo
+        } else {
+            ItemKind::Event
+        };
         let edge = edge_of(kind);
         let custom = match &rule {
             RuleState::Rule(r) => Preset::of(Some(r), start.date()) == Preset::Custom,
@@ -329,7 +333,10 @@ impl Editor {
     pub fn alarms(&self) -> Vec<Alarm> {
         self.reminders
             .iter()
-            .map(|r| r.value.to_alarm(r.original.as_ref(), self.all_day, self.edge()))
+            .map(|r| {
+                r.value
+                    .to_alarm(r.original.as_ref(), self.all_day, self.edge())
+            })
             .collect()
     }
 
@@ -342,23 +349,49 @@ impl Editor {
     /// A reminder to add: the default if it is not there yet, else the first common
     /// one that is not.
     fn next_reminder(&self) -> Reminder {
-        let defaults = if self.is_task() { None } else { self.defaults.for_event(self.all_day).cloned() };
+        let defaults = if self.is_task() {
+            None
+        } else {
+            self.defaults.for_event(self.all_day).cloned()
+        };
         let common: Vec<Reminder> = if self.is_task() && self.all_day {
-            [0, 1].map(|days| Reminder::DayAt { days, minutes: 9 * 60 }).to_vec()
+            [0, 1]
+                .map(|days| Reminder::DayAt {
+                    days,
+                    minutes: 9 * 60,
+                })
+                .to_vec()
         } else if self.is_task() {
             vec![
                 Reminder::minutes_before(0),
                 Reminder::minutes_before(15),
-                Reminder::Before { amount: 1, unit: Unit::Hours },
-                Reminder::Before { amount: 1, unit: Unit::Days },
+                Reminder::Before {
+                    amount: 1,
+                    unit: Unit::Hours,
+                },
+                Reminder::Before {
+                    amount: 1,
+                    unit: Unit::Days,
+                },
             ]
         } else if self.all_day {
-            [0, 1, 7].map(|days| Reminder::DayAt { days, minutes: 9 * 60 }).to_vec()
+            [0, 1, 7]
+                .map(|days| Reminder::DayAt {
+                    days,
+                    minutes: 9 * 60,
+                })
+                .to_vec()
         } else {
             vec![
                 Reminder::minutes_before(15),
-                Reminder::Before { amount: 1, unit: Unit::Hours },
-                Reminder::Before { amount: 1, unit: Unit::Days },
+                Reminder::Before {
+                    amount: 1,
+                    unit: Unit::Hours,
+                },
+                Reminder::Before {
+                    amount: 1,
+                    unit: Unit::Days,
+                },
                 Reminder::minutes_before(0),
             ]
         };
@@ -695,7 +728,8 @@ impl Editor {
                     self.rule = RuleState::None;
                     self.custom = false;
                     self.open_date = None;
-                    self.reminders.retain(|r| matches!(r.value, Reminder::Kept(_)));
+                    self.reminders
+                        .retain(|r| matches!(r.value, Reminder::Kept(_)));
                 }
             }
             EditorMsg::Priority(PriorityChoice(p)) => self.priority = p,
@@ -810,7 +844,12 @@ impl Editor {
                     ));
                 }
                 when = when
-                    .push(widgets::switch(p, "All day", self.all_day, EditorMsg::AllDay))
+                    .push(widgets::switch(
+                        p,
+                        "All day",
+                        self.all_day,
+                        EditorMsg::AllDay,
+                    ))
                     .push(widgets::icon_button(
                         p,
                         "x",
@@ -832,7 +871,10 @@ impl Editor {
                 ));
             }
         } else {
-            when = when.push(wide("Starts", date_btn(DateTarget::Start, self.start.date())));
+            when = when.push(wide(
+                "Starts",
+                date_btn(DateTarget::Start, self.start.date()),
+            ));
         }
         if !self.all_day && !self.is_task() {
             when = when
@@ -947,19 +989,28 @@ impl Editor {
         .height(32)
         .style(style::field_box(p, false));
         if self.is_task() {
-            let mut levels: Vec<PriorityChoice> =
-                [None, Some(1), Some(5), Some(9)].into_iter().map(PriorityChoice).collect();
+            let mut levels: Vec<PriorityChoice> = [None, Some(1), Some(5), Some(9)]
+                .into_iter()
+                .map(PriorityChoice)
+                .collect();
             // A priority from another app stays as it is unless changed.
-            if let Some(i) = levels.iter().position(|l| priority_word(l.0) == priority_word(self.priority)) {
+            if let Some(i) = levels
+                .iter()
+                .position(|l| priority_word(l.0) == priority_word(self.priority))
+            {
                 levels[i] = PriorityChoice(self.priority);
             }
-            let priority = pick_list(levels, Some(PriorityChoice(self.priority)), EditorMsg::Priority)
-                .font(style::sans(400))
-                .text_size(14)
-                .padding([6, 10])
-                .width(Length::Fill)
-                .style(style::pick_list_style(p, false))
-                .menu_style(style::menu_style(p));
+            let priority = pick_list(
+                levels,
+                Some(PriorityChoice(self.priority)),
+                EditorMsg::Priority,
+            )
+            .font(style::sans(400))
+            .text_size(14)
+            .padding([6, 10])
+            .width(Length::Fill)
+            .style(style::pick_list_style(p, false))
+            .menu_style(style::menu_style(p));
             let mut line = row![].spacing(12);
             if self.dated {
                 line = line.push(field("Repeat", repeat.into()));
@@ -1007,9 +1058,17 @@ impl Editor {
             body = body.push(field("Location", location.into()));
         }
         body = body.push(field(
-            if self.is_task() { "Notes" } else { "Description" },
+            if self.is_task() {
+                "Notes"
+            } else {
+                "Description"
+            },
             text_editor(&self.description)
-                .placeholder(if self.is_task() { "Notes, links" } else { "Notes, agenda, links" })
+                .placeholder(if self.is_task() {
+                    "Notes, links"
+                } else {
+                    "Notes, agenda, links"
+                })
                 .on_action(EditorMsg::Description)
                 .size(14)
                 .line_height(iced::widget::text::LineHeight::Absolute(20.into()))
@@ -1076,9 +1135,15 @@ impl Editor {
                 Reminder::Before { amount, unit } => {
                     let choices: Vec<UnitChoice> = Unit::ALL
                         .iter()
-                        .map(|u| UnitChoice { unit: *u, amount: *amount })
+                        .map(|u| UnitChoice {
+                            unit: *u,
+                            amount: *amount,
+                        })
                         .collect();
-                    let current = UnitChoice { unit: *unit, amount: *amount };
+                    let current = UnitChoice {
+                        unit: *unit,
+                        amount: *amount,
+                    };
                     row![
                         text_input("", &row_state.amount_text)
                             .on_input(move |t| EditorMsg::ReminderAmount(i, t))
@@ -1089,13 +1154,15 @@ impl Editor {
                             .align_x(Alignment::Center)
                             .width(64)
                             .style(style::text_input_style(p, row_state.amount_text.is_empty())),
-                        pick_list(choices, Some(current), move |u| EditorMsg::ReminderUnit(i, u))
-                            .font(style::sans(400))
-                            .text_size(14)
-                            .padding([6, 10])
-                            .width(168)
-                            .style(style::pick_list_style(p, false))
-                            .menu_style(style::menu_style(p)),
+                        pick_list(choices, Some(current), move |u| EditorMsg::ReminderUnit(
+                            i, u
+                        ))
+                        .font(style::sans(400))
+                        .text_size(14)
+                        .padding([6, 10])
+                        .width(168)
+                        .style(style::pick_list_style(p, false))
+                        .menu_style(style::menu_style(p)),
                     ]
                     .spacing(8)
                     .align_y(Alignment::Center)

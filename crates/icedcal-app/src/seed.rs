@@ -11,7 +11,9 @@ use crate::store::{Calendar, Entry, new_object, new_task};
 use crate::theme::CalColor;
 
 pub fn calendars() -> Vec<Calendar> {
-    let cal = |id: &str, name: &str, color: CalColor| Calendar::local(id, name, crate::colors::Tint::Named(color));
+    let cal = |id: &str, name: &str, color: CalColor| {
+        Calendar::local(id, name, crate::colors::Tint::Named(color))
+    };
     vec![
         cal("work", "Work", CalColor::Blue),
         cal("personal", "Personal", CalColor::Green),
@@ -209,7 +211,11 @@ pub fn entries(today: NaiveDate, tz: Tz) -> Vec<Entry> {
                 .map(|d| Alarm::display(Trigger::from_start(d), "Reminder"))
                 .collect();
             obj.items[0].set_alarms(alarms);
-            Entry { id: uuid::Uuid::new_v4().to_string(), calendar: e.cal.to_string(), obj }
+            Entry {
+                id: uuid::Uuid::new_v4().to_string(),
+                calendar: e.cal.to_string(),
+                obj,
+            }
         })
         .collect();
     out.extend(tasks(today, tz));
@@ -221,28 +227,109 @@ fn tasks(today: NaiveDate, tz: Tz) -> Vec<Entry> {
     let on = |d: i64| start_of_day(add_days(today, d));
     let at = |d: i64, h: i64| at_minutes(add_days(today, d), h * 60);
     // (calendar, title, due, all day, priority, repeats, reminder before due, done)
-    type T = (&'static str, &'static str, Option<NaiveDateTime>, bool, Option<u8>, bool, Option<&'static str>, bool);
+    type T = (
+        &'static str,
+        &'static str,
+        Option<NaiveDateTime>,
+        bool,
+        Option<u8>,
+        bool,
+        Option<&'static str>,
+        bool,
+    );
     let list: [T; 7] = [
-        ("work", "Send the November invoice", Some(on(-1)), true, Some(1), false, None, false),
-        ("personal", "Book train tickets", Some(at(0, 17)), false, None, false, Some("-PT30M"), false),
-        ("personal", "Clean the fridge", Some(on(0)), true, None, true, Some("PT9H"), false),
-        ("work", "Review the onboarding flow", Some(on(1)), true, Some(5), false, None, false),
-        ("personal", "Renew passport", Some(on(10)), true, Some(9), false, None, false),
-        ("social", "Find a birthday present for Anna", None, true, None, false, None, false),
-        ("work", "Read the security handbook", Some(on(-3)), true, None, false, None, true),
+        (
+            "work",
+            "Send the November invoice",
+            Some(on(-1)),
+            true,
+            Some(1),
+            false,
+            None,
+            false,
+        ),
+        (
+            "personal",
+            "Book train tickets",
+            Some(at(0, 17)),
+            false,
+            None,
+            false,
+            Some("-PT30M"),
+            false,
+        ),
+        (
+            "personal",
+            "Clean the fridge",
+            Some(on(0)),
+            true,
+            None,
+            true,
+            Some("PT9H"),
+            false,
+        ),
+        (
+            "work",
+            "Review the onboarding flow",
+            Some(on(1)),
+            true,
+            Some(5),
+            false,
+            None,
+            false,
+        ),
+        (
+            "personal",
+            "Renew passport",
+            Some(on(10)),
+            true,
+            Some(9),
+            false,
+            None,
+            false,
+        ),
+        (
+            "social",
+            "Find a birthday present for Anna",
+            None,
+            true,
+            None,
+            false,
+            None,
+            false,
+        ),
+        (
+            "work",
+            "Read the security handbook",
+            Some(on(-3)),
+            true,
+            None,
+            false,
+            None,
+            true,
+        ),
     ];
     list.into_iter()
-        .map(|(cal, title, due, all_day, priority, repeats, before, done)| {
-            let rule = repeats.then(|| Rule::weekly(vec![crate::dates::wd(today)]));
-            let mut obj = new_task(title, due, all_day, "", rule.as_ref(), priority, tz);
-            if let Some(offset) = before.and_then(IcalDuration::parse) {
-                let trigger = Trigger::Relative { offset, related: Related::End };
-                obj.items[0].set_alarms(vec![Alarm::display(trigger, "Reminder")]);
-            }
-            if done {
-                obj.items[0].set_completed(true);
-            }
-            Entry { id: uuid::Uuid::new_v4().to_string(), calendar: cal.to_string(), obj }
-        })
+        .map(
+            |(cal, title, due, all_day, priority, repeats, before, done)| {
+                let rule = repeats.then(|| Rule::weekly(vec![crate::dates::wd(today)]));
+                let mut obj = new_task(title, due, all_day, "", rule.as_ref(), priority, tz);
+                if let Some(offset) = before.and_then(IcalDuration::parse) {
+                    let trigger = Trigger::Relative {
+                        offset,
+                        related: Related::End,
+                    };
+                    obj.items[0].set_alarms(vec![Alarm::display(trigger, "Reminder")]);
+                }
+                if done {
+                    obj.items[0].set_completed(true);
+                }
+                Entry {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    calendar: cal.to_string(),
+                    obj,
+                }
+            },
+        )
         .collect()
 }
