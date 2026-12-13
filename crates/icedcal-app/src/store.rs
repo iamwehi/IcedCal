@@ -1171,6 +1171,7 @@ pub fn new_task(
 }
 
 /// A new one-time or repeating event.
+#[allow(clippy::too_many_arguments)] // the editor's fields, one by one
 pub fn new_object(
     title: &str,
     start: NaiveDateTime,

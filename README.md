@@ -261,3 +261,22 @@ their licences are in `crates/icedcal-app/assets/licenses`.
   tasks on the grids, and creating task lists. All of these are kept when read.
 - Dragging all-day events, and dragging in the month grid. Both open the editor on
   double-click instead.
+
+## CI
+
+Every push to `main` and every pull request runs `.github/workflows/ci.yml`:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings   # Linux and macOS
+cargo test --workspace --locked                                  # Linux and macOS
+cargo deny check      # advisories, licences, bans, sources (deny.toml)
+cargo vet --locked    # supply-chain audits (supply-chain/)
+```
+
+`cargo vet` trusts the audits of Mozilla, Google, the Bytecode Alliance, ISRG, Zcash and
+Embark; crates nobody has audited yet are listed as exemptions in
+`supply-chain/config.toml`. After adding or updating a dependency, `cargo vet` says what
+needs auditing (`cargo vet certify`) or exempting (`cargo vet regenerate exemptions`).
+`deny.toml` ignores two advisories, that `chrono` and `chrono-tz` are unmaintained, until
+the move to another date-time crate.

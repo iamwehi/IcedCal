@@ -4,6 +4,7 @@ description = "IcedCal's desktop window, built with iced"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [[bin]]
 name = "icedcal"
