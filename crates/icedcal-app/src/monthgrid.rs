@@ -11,7 +11,10 @@ use iced::alignment::Vertical;
 use iced::widget::canvas::{self, Cache, Event, Frame, Geometry, Program};
 use iced::{Point, Rectangle, Renderer, Size, Theme, mouse};
 
-use crate::dates::{MON_SHORT, WD_SHORT, add_days, day_diff, first_of_month, fmt_time, iso_week, start_of_day, start_of_week, wd};
+use crate::dates::{
+    MON_SHORT, WD_SHORT, add_days, day_diff, first_of_month, fmt_time, iso_week, start_of_day,
+    start_of_week, wd,
+};
 use crate::layout::pack_lanes;
 use crate::paint::{self, EventLook};
 use crate::store::{Instance, InstanceId};
@@ -137,9 +140,14 @@ impl<'a> MonthGrid<'a> {
                         .cmp(&a.bar)
                         .then(a.c0.cmp(&b.c0))
                         .then(b.c1.cmp(&a.c1))
-                        .then(self.instances[a.idx].start.cmp(&self.instances[b.idx].start))
+                        .then(
+                            self.instances[a.idx]
+                                .start
+                                .cmp(&self.instances[b.idx].start),
+                        )
                 });
-                let (lanes, _) = pack_lanes(&items.iter().map(|i| (i.c0, i.c1)).collect::<Vec<_>>());
+                let (lanes, _) =
+                    pack_lanes(&items.iter().map(|i| (i.c0, i.c1)).collect::<Vec<_>>());
                 let mut over = [false; 7];
                 for (it, &l) in items.iter_mut().zip(&lanes) {
                     it.lane = l;
@@ -191,7 +199,10 @@ impl<'a> MonthGrid<'a> {
         let cell = g.cell(r, col);
         let w = paint::text_width(&format!("+{n} more"), ts::LABEL) + 12.0;
         Rectangle::new(
-            Point::new(cell.x + 3.0, cell.y + CELL_HEAD + (g.max_lanes - 1) as f32 * LANE),
+            Point::new(
+                cell.x + 3.0,
+                cell.y + CELL_HEAD + (g.max_lanes - 1) as f32 * LANE,
+            ),
             Size::new(w, 20.0),
         )
     }
@@ -205,11 +216,23 @@ impl<'a> MonthGrid<'a> {
     }
 
     fn number_style(&self, d: NaiveDate) -> TextStyle {
-        let base = TextStyle { size: 13.0, line_height: 16.0, weight: 600, mono: false, letter_spacing_em: 0.0 };
+        let base = TextStyle {
+            size: 13.0,
+            line_height: 16.0,
+            weight: 600,
+            mono: false,
+            letter_spacing_em: 0.0,
+        };
         if d == self.now.date() {
-            TextStyle { weight: 700, ..base }
+            TextStyle {
+                weight: 700,
+                ..base
+            }
         } else if d.month() != self.month.month() {
-            TextStyle { weight: 400, ..base }
+            TextStyle {
+                weight: 400,
+                ..base
+            }
         } else {
             base
         }
@@ -217,10 +240,20 @@ impl<'a> MonthGrid<'a> {
 
     fn draw_base(&self, f: &mut Frame, g: Geo, rows: &[Row]) {
         let p = self.palette;
-        f.fill_rectangle(Point::ORIGIN, Size::new(g.w, HEAD + g.rows as f32 * g.row_h), c(p.surface));
+        f.fill_rectangle(
+            Point::ORIGIN,
+            Size::new(g.w, HEAD + g.rows as f32 * g.row_h),
+            c(p.surface),
+        );
         for col in 0..7 {
             let label = WD_SHORT[(col + self.week_start) % 7];
-            paint::text(f, label, Point::new(col as f32 * g.col_w + 8.0, 6.0), ts::LABEL, c(p.text_muted));
+            paint::text(
+                f,
+                label,
+                Point::new(col as f32 * g.col_w + 8.0, 6.0),
+                ts::LABEL,
+                c(p.text_muted),
+            );
         }
         paint::hline(f, 0.0, g.w, HEAD - 1.0, c(p.line_strong));
         for (r, row) in rows.iter().enumerate() {
@@ -239,21 +272,57 @@ impl<'a> MonthGrid<'a> {
                     paint::rrect(f, nr, radius::FULL.min(11.0), c(p.today_fill));
                     paint::rrect_inset(f, nr, 11.0, c(p.cal_green_mark), 1.0);
                 }
-                let color = if d.month() != self.month.month() && !today { c(p.text_faint) } else { c(p.text) };
-                paint::text_aligned(f, self.number_label(d), Point::new(nr.x + nr.width / 2.0, nr.y + 11.0), self.number_style(d), color, Alignment::Center, Vertical::Center);
+                let color = if d.month() != self.month.month() && !today {
+                    c(p.text_faint)
+                } else {
+                    c(p.text)
+                };
+                paint::text_aligned(
+                    f,
+                    self.number_label(d),
+                    Point::new(nr.x + nr.width / 2.0, nr.y + 11.0),
+                    self.number_style(d),
+                    color,
+                    Alignment::Center,
+                    Vertical::Center,
+                );
                 if col == 0 && wd(d) < 5 {
-                    paint::text_aligned(f, format!("W{}", iso_week(add_days(d, 3))), Point::new(cell.x + cell.width - 6.0, cell.y + 7.0), ts::TIME, c(p.text_muted), Alignment::Right, Vertical::Top);
+                    paint::text_aligned(
+                        f,
+                        format!("W{}", iso_week(add_days(d, 3))),
+                        Point::new(cell.x + cell.width - 6.0, cell.y + 7.0),
+                        ts::TIME,
+                        c(p.text_muted),
+                        Alignment::Right,
+                        Vertical::Top,
+                    );
                 }
                 if row.hidden[col] > 0 {
                     let mr = self.more_rect(&g, r, col, row.hidden[col]);
-                    paint::text(f, format!("+{} more", row.hidden[col]), Point::new(mr.x + 6.0, mr.y + 2.0), ts::LABEL, c(p.text));
+                    paint::text(
+                        f,
+                        format!("+{} more", row.hidden[col]),
+                        Point::new(mr.x + 6.0, mr.y + 2.0),
+                        ts::LABEL,
+                        c(p.text),
+                    );
                 }
             }
-            paint::hline(f, 0.0, g.w, HEAD + (r + 1) as f32 * g.row_h - 1.0, c(p.line));
+            paint::hline(
+                f,
+                0.0,
+                g.w,
+                HEAD + (r + 1) as f32 * g.row_h - 1.0,
+                c(p.line),
+            );
             for it in &row.shown {
                 let inst = &self.instances[it.idx];
                 let rect = self.chip_rect(&g, r, it);
-                let time = if inst.all_day { String::new() } else { fmt_time(inst.start, self.h24) };
+                let time = if inst.all_day {
+                    String::new()
+                } else {
+                    fmt_time(inst.start, self.h24)
+                };
                 let look = EventLook {
                     title: &inst.title,
                     time: &time,
@@ -300,7 +369,13 @@ impl<'a> MonthGrid<'a> {
 impl Program<GridMsg> for MonthGrid<'_> {
     type State = MonthState;
 
-    fn update(&self, state: &mut MonthState, event: &Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<GridMsg>> {
+    fn update(
+        &self,
+        state: &mut MonthState,
+        event: &Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<canvas::Action<GridMsg>> {
         let g = self.geo(bounds.size());
         match event {
             Event::Mouse(mouse::Event::CursorMoved { .. }) => {
@@ -322,9 +397,15 @@ impl Program<GridMsg> for MonthGrid<'_> {
                 let target = self.hit(&g, &rows, pt);
                 let now = Instant::now();
                 let twice = state.last_up.as_ref().is_some_and(|(t, tg, at)| {
-                    now.duration_since(*t) < Duration::from_millis(350) && *tg == target && at.distance(pt) < 6.0
+                    now.duration_since(*t) < Duration::from_millis(350)
+                        && *tg == target
+                        && at.distance(pt) < 6.0
                 });
-                state.last_up = if twice { None } else { Some((now, target.clone(), pt)) };
+                state.last_up = if twice {
+                    None
+                } else {
+                    Some((now, target.clone(), pt))
+                };
                 let msg = match (target, twice) {
                     (Target::Chip(id), true) => GridMsg::Open(id),
                     (Target::Chip(id), false) => {
@@ -334,7 +415,9 @@ impl Program<GridMsg> for MonthGrid<'_> {
                                 .find(|it| self.instances[it.idx].id == id)
                                 .map(|it| self.chip_rect(&g, r, it))
                         });
-                        let rect = rect.map(|r| Rectangle::new(Point::new(r.x + bounds.x, r.y + bounds.y), r.size()));
+                        let rect = rect.map(|r| {
+                            Rectangle::new(Point::new(r.x + bounds.x, r.y + bounds.y), r.size())
+                        });
                         GridMsg::Select(Some(id), rect)
                     }
                     (Target::Number(d) | Target::More(d), _) => GridMsg::DayClick(d),
@@ -352,25 +435,49 @@ impl Program<GridMsg> for MonthGrid<'_> {
         }
     }
 
-    fn draw(&self, state: &MonthState, renderer: &Renderer, _theme: &Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry> {
+    fn draw(
+        &self,
+        state: &MonthState,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
         if state.rev.get() != self.rev {
             state.cache.clear();
             state.rev.set(self.rev);
         }
         let g = self.geo(bounds.size());
         let rows = self.rows(&g);
-        let base = state.cache.draw(renderer, bounds.size(), |f| self.draw_base(f, g, &rows));
+        let base = state
+            .cache
+            .draw(renderer, bounds.size(), |f| self.draw_base(f, g, &rows));
         let mut over = Frame::new(renderer, bounds.size());
         let p = self.palette;
         match &state.hover {
             Some(Target::Chip(id)) => {
                 for (r, row) in rows.iter().enumerate() {
-                    for it in row.shown.iter().filter(|it| self.instances[it.idx].id == *id) {
+                    for it in row
+                        .shown
+                        .iter()
+                        .filter(|it| self.instances[it.idx].id == *id)
+                    {
                         let rect = self.chip_rect(&g, r, it);
                         if it.bar {
-                            paint::rrect_inset(&mut over, rect, radius::SM, c(p.cal(self.instances[it.idx].color).1), 1.0);
+                            paint::rrect_inset(
+                                &mut over,
+                                rect,
+                                radius::SM,
+                                c(self.instances[it.idx].color.mark(p)),
+                                1.0,
+                            );
                         } else {
-                            paint::rrect(&mut over, rect, radius::SM, crate::style::with_alpha(p.text, 0.08));
+                            paint::rrect(
+                                &mut over,
+                                rect,
+                                radius::SM,
+                                crate::style::with_alpha(p.text, 0.08),
+                            );
                         }
                     }
                 }
@@ -382,8 +489,20 @@ impl Program<GridMsg> for MonthGrid<'_> {
                 }) {
                     let nr = self.number_rect(&g, r, col, *d);
                     paint::rrect(&mut over, nr, 11.0, c(p.fill_hover));
-                    let color = if d.month() != self.month.month() { c(p.text_faint) } else { c(p.text) };
-                    paint::text_aligned(&mut over, self.number_label(*d), Point::new(nr.x + nr.width / 2.0, nr.y + 11.0), self.number_style(*d), color, Alignment::Center, Vertical::Center);
+                    let color = if d.month() != self.month.month() {
+                        c(p.text_faint)
+                    } else {
+                        c(p.text)
+                    };
+                    paint::text_aligned(
+                        &mut over,
+                        self.number_label(*d),
+                        Point::new(nr.x + nr.width / 2.0, nr.y + 11.0),
+                        self.number_style(*d),
+                        color,
+                        Alignment::Center,
+                        Vertical::Center,
+                    );
                 }
             }
             Some(Target::More(d)) => {
@@ -394,7 +513,13 @@ impl Program<GridMsg> for MonthGrid<'_> {
                     let n = rows[r].hidden[col];
                     let mr = self.more_rect(&g, r, col, n);
                     paint::rrect(&mut over, mr, radius::SM, c(p.fill_hover));
-                    paint::text(&mut over, format!("+{n} more"), Point::new(mr.x + 6.0, mr.y + 2.0), ts::LABEL, c(p.text));
+                    paint::text(
+                        &mut over,
+                        format!("+{n} more"),
+                        Point::new(mr.x + 6.0, mr.y + 2.0),
+                        ts::LABEL,
+                        c(p.text),
+                    );
                 }
             }
             _ => {}
@@ -402,9 +527,16 @@ impl Program<GridMsg> for MonthGrid<'_> {
         vec![base, over.into_geometry()]
     }
 
-    fn mouse_interaction(&self, state: &MonthState, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+    fn mouse_interaction(
+        &self,
+        state: &MonthState,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
         match (&state.hover, cursor.position_in(bounds)) {
-            (Some(Target::Chip(_) | Target::Number(_) | Target::More(_)), Some(_)) => mouse::Interaction::Pointer,
+            (Some(Target::Chip(_) | Target::Number(_) | Target::More(_)), Some(_)) => {
+                mouse::Interaction::Pointer
+            }
             _ => mouse::Interaction::default(),
         }
     }

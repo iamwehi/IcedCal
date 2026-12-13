@@ -8,10 +8,13 @@ use iced::font::{Family, Weight};
 use iced::widget::{button, container, pick_list, scrollable, svg, text, text_editor, text_input};
 use iced::{Background, Border, Color, Element, Font, Length, Pixels, Shadow, Theme, Vector};
 
-use crate::theme::{self as tokens, CalColor, Palette, Rgba, TextStyle, radius};
+use crate::colors::Tint;
+use crate::theme::{self as tokens, Palette, Rgba, TextStyle, radius};
 
-pub const SANS_BYTES: &[u8] = include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext-Variable.ttf");
-pub const MONO_BYTES: &[u8] = include_bytes!("../assets/fonts/AtkinsonHyperlegibleMono-Variable.ttf");
+pub const SANS_BYTES: &[u8] =
+    include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext-Variable.ttf");
+pub const MONO_BYTES: &[u8] =
+    include_bytes!("../assets/fonts/AtkinsonHyperlegibleMono-Variable.ttf");
 
 /// The weights the design uses, each registered as a face of its own.
 const WEIGHTS: [u16; 6] = [300, 400, 500, 600, 700, 800];
@@ -36,7 +39,9 @@ pub fn font_faces() -> Vec<Vec<u8>> {
 fn with_weight_class(font: &[u8], weight: u16) -> Vec<u8> {
     let mut out = font.to_vec();
     let be16 = |at: usize| u16::from_be_bytes([font[at], font[at + 1]]) as usize;
-    let be32 = |at: usize| u32::from_be_bytes([font[at], font[at + 1], font[at + 2], font[at + 3]]) as usize;
+    let be32 = |at: usize| {
+        u32::from_be_bytes([font[at], font[at + 1], font[at + 2], font[at + 3]]) as usize
+    };
     for t in 0..be16(4) {
         let rec = 12 + 16 * t;
         if &font[rec..rec + 4] == b"OS/2" {
@@ -84,7 +89,11 @@ pub fn mono(w: u16) -> Font {
 }
 
 pub fn font_of(s: TextStyle) -> Font {
-    if s.mono { mono(s.weight) } else { sans(s.weight) }
+    if s.mono {
+        mono(s.weight)
+    } else {
+        sans(s.weight)
+    }
 }
 
 /// Text in one of the design's styles.
@@ -127,8 +136,8 @@ pub fn shadow_dialog(dark: bool) -> Shadow {
     }
 }
 
-pub fn cal_mark(p: &Palette, col: CalColor) -> Color {
-    c(p.cal(col).1)
+pub fn cal_mark(p: &Palette, col: Tint) -> Color {
+    c(col.mark(p))
 }
 
 // -- icons ------------------------------------------------------------------------------
@@ -142,9 +151,30 @@ macro_rules! icons {
 }
 
 icons!(
-    "calendar", "check", "chevron-down", "chevron-left", "chevron-right", "clock", "copy",
-    "info", "keyboard", "map-pin", "minus", "move-horizontal", "move-vertical", "panel-left",
-    "pencil", "plus", "repeat", "search", "text-align-start", "trash", "x",
+    "calendar",
+    "check",
+    "chevron-down",
+    "chevron-left",
+    "chevron-right",
+    "clock",
+    "copy",
+    "eye",
+    "eye-off",
+    "info",
+    "keyboard",
+    "map-pin",
+    "minus",
+    "move-horizontal",
+    "move-vertical",
+    "panel-left",
+    "pencil",
+    "plus",
+    "repeat",
+    "search",
+    "settings",
+    "text-align-start",
+    "trash",
+    "x",
 );
 
 /// Icon handles, re-inked: upstream draws at stroke 2 in a fixed grey; the design draws
@@ -205,7 +235,10 @@ pub enum Btn {
     MenuItem,
 }
 
-pub fn button_style(p: &'static Palette, kind: Btn) -> impl Fn(&Theme, button::Status) -> button::Style {
+pub fn button_style(
+    p: &'static Palette,
+    kind: Btn,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
         let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
         let disabled = matches!(status, button::Status::Disabled);
@@ -226,7 +259,11 @@ pub fn button_style(p: &'static Palette, kind: Btn) -> impl Fn(&Theme, button::S
                 }))),
                 text_color: c(if disabled { p.text_faint } else { p.text }),
                 border: border(
-                    c(if disabled { p.line_strong } else { p.border_control }),
+                    c(if disabled {
+                        p.line_strong
+                    } else {
+                        p.border_control
+                    }),
                     1.0,
                     radius::MD,
                 ),
@@ -242,13 +279,21 @@ pub fn button_style(p: &'static Palette, kind: Btn) -> impl Fn(&Theme, button::S
                 background: Some(Background::Color(c(p.primary))),
                 text_color: c(p.on_primary),
                 border: border(Color::TRANSPARENT, 0.0, radius::MD),
-                shadow: if hovered { shadow_pop(dark) } else { Shadow::default() },
+                shadow: if hovered {
+                    shadow_pop(dark)
+                } else {
+                    Shadow::default()
+                },
                 ..base
             },
             Btn::Danger => button::Style {
                 background: Some(Background::Color(c(p.cal_red_fill))),
                 border: border(c(p.cal_red_mark), 1.0, radius::MD),
-                shadow: if hovered { shadow_pop(dark) } else { Shadow::default() },
+                shadow: if hovered {
+                    shadow_pop(dark)
+                } else {
+                    Shadow::default()
+                },
                 ..base
             },
             Btn::Ghost => button::Style {
@@ -367,11 +412,13 @@ pub fn field_box(p: &'static Palette, focused: bool) -> impl Fn(&Theme) -> conta
 /// A button that looks like an input: the date fields.
 pub fn select_button(p: &'static Palette) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| button::Style {
-        background: Some(Background::Color(c(if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-            p.fill_hover_raised
-        } else {
-            p.surface_raised
-        }))),
+        background: Some(Background::Color(c(
+            if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                p.fill_hover_raised
+            } else {
+                p.surface_raised
+            },
+        ))),
         text_color: c(p.text),
         border: border(c(p.border_control), 1.0, radius::MD),
         ..button::Style::default()
@@ -399,7 +446,10 @@ pub fn pick_list_style(
     bare: bool,
 ) -> impl Fn(&Theme, pick_list::Status) -> pick_list::Style {
     move |_, status| {
-        let hovered = matches!(status, pick_list::Status::Hovered | pick_list::Status::Opened { .. });
+        let hovered = matches!(
+            status,
+            pick_list::Status::Hovered | pick_list::Status::Opened { .. }
+        );
         pick_list::Style {
             text_color: c(p.text),
             placeholder_color: c(p.text_faint),
@@ -431,7 +481,9 @@ pub fn menu_style(p: &'static Palette) -> impl Fn(&Theme) -> iced::overlay::menu
     }
 }
 
-pub fn scrollable_style(p: &'static Palette) -> impl Fn(&Theme, scrollable::Status) -> scrollable::Style {
+pub fn scrollable_style(
+    p: &'static Palette,
+) -> impl Fn(&Theme, scrollable::Status) -> scrollable::Style {
     move |theme, status| {
         let mut s = scrollable::default(theme, status);
         let rail = scrollable::Rail {
@@ -450,7 +502,7 @@ pub fn scrollable_style(p: &'static Palette) -> impl Fn(&Theme, scrollable::Stat
 }
 
 /// The swatch beside a calendar's name.
-pub fn swatch<'a, M: 'a>(p: &'static Palette, col: CalColor, size: f32) -> Element<'a, M> {
+pub fn swatch<'a, M: 'a>(p: &'static Palette, col: Tint, size: f32) -> Element<'a, M> {
     container(iced::widget::Space::new())
         .width(size)
         .height(size)
@@ -490,7 +542,6 @@ pub fn hairline<'a, M: 'a>(color: Color, horizontal: bool) -> Element<'a, M> {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use iced::advanced::graphics::text::cosmic_text as ct;
@@ -502,16 +553,35 @@ mod tests {
         for face in super::font_faces() {
             fs.db_mut().load_font_data(face);
         }
-        for (family, mono) in [(super::tokens::FONT_SANS, false), (super::tokens::FONT_MONO, true)] {
+        for (family, mono) in [
+            (super::tokens::FONT_SANS, false),
+            (super::tokens::FONT_MONO, true),
+        ] {
             for w in super::WEIGHTS {
                 let mut buf = ct::Buffer::new(&mut fs, ct::Metrics::new(16.0, 24.0));
-                let attrs = ct::Attrs::new().family(ct::Family::Name(family)).weight(ct::Weight(w));
-                buf.set_text(&mut fs, "Call with 09:30", &attrs, ct::Shaping::Advanced, None);
+                let attrs = ct::Attrs::new()
+                    .family(ct::Family::Name(family))
+                    .weight(ct::Weight(w));
+                buf.set_text(
+                    &mut fs,
+                    "Call with 09:30",
+                    &attrs,
+                    ct::Shaping::Advanced,
+                    None,
+                );
                 buf.shape_until_scroll(&mut fs, false);
                 let run = buf.layout_runs().next().expect("a line");
                 for g in run.glyphs {
-                    let name = fs.db().face(g.font_id).map(|f| f.post_script_name.clone()).unwrap_or_default();
-                    let want = if mono { "AtkinsonHyperlegibleMono" } else { "AtkinsonHyperlegibleNext" };
+                    let name = fs
+                        .db()
+                        .face(g.font_id)
+                        .map(|f| f.post_script_name.clone())
+                        .unwrap_or_default();
+                    let want = if mono {
+                        "AtkinsonHyperlegibleMono"
+                    } else {
+                        "AtkinsonHyperlegibleNext"
+                    };
                     assert!(name.starts_with(want), "{family} {w}: drawn with {name}");
                 }
             }

@@ -237,6 +237,9 @@ impl CalDavClient {
         };
 
         let mut principal = None;
+        // If no candidate could even be reached, say so rather than "not CalDAV".
+        let mut unreachable = None;
+        let mut answered = false;
         for candidate in candidates {
             match self
                 .propfind(
@@ -258,10 +261,22 @@ impl CalDavClient {
                     }
                 }
                 Err(e @ Error::Unauthorized) => return Err(e),
-                Err(_) => continue,
+                Err(e @ Error::Http(_)) => {
+                    unreachable.get_or_insert(e);
+                    continue;
+                }
+                Err(_) => {
+                    answered = true;
+                    continue;
+                }
             }
+            answered = true;
         }
-        let principal = principal.ok_or_else(|| Error::NotCalDav(url.clone()))?;
+        let principal = match (principal, unreachable) {
+            (Some(p), _) => p,
+            (None, Some(e)) if !answered => return Err(e),
+            (None, _) => return Err(Error::NotCalDav(url.clone())),
+        };
 
         let (base, ms) = self
             .propfind(

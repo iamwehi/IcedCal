@@ -69,8 +69,10 @@ its own calendar.
 
 ### Not done yet
 
-- Local persistence: `sync` returns changes and a `SyncState`; nothing stores them yet.
-- Credentials storage (keychain), OAuth for Google, Digest auth.
+- Local persistence is the app's (`icedcal-app`'s `store` keeps `SyncState` and pending
+  uploads); the core itself stores nothing.
+- Credentials storage (keychain; the app keeps passwords in `config.toml`), OAuth for
+  Google, Digest auth.
 - Alarms (VALARM is preserved but not modelled), attendees and scheduling (iTIP).
 - `RANGE=THISANDFUTURE` is not emitted; "this and following" always splits the series,
   which every server understands.
@@ -84,20 +86,80 @@ custom recurrence, the "which events?" dialog for repeating events, search, undo
 the keyboard shortcut sheet and all six themes. Event data goes through `icedcal-core`:
 occurrences come from its expansion, and every change is one of its scoped edits.
 
+Beyond the design: a Settings window (toolbar gear, or `,`), custom themes, CalDAV
+accounts that sync, and a colour of your choice for any calendar.
+
 | Module | What it does |
 | --- | --- |
 | `app` | State, messages, `update`: navigation, zoom, edits, undo (50 steps), keys |
 | `view` | Toolbar, sidebar, popover, search results, dialogs, toast |
 | `timegrid`, `monthgrid` | The two grids, drawn on canvases with their own hit testing, drag and resize |
 | `editor` | The event editor |
-| `store` | Calendars and events on disk, one `.ics` file per event |
+| `store` | Calendars and events on disk, one `.ics` file per event; what each account still has to upload |
+| `config` | `config.toml`: reading, checking, editing in place; custom theme palettes |
+| `settings_ui` | The Settings window |
+| `sync`, `app_sync` | One sync run against a server; when the window starts runs and takes in their results |
+| `colors` | Calendar colours: the design's six, or any colour with a fill worked out per theme |
 | `rules` | The editor's recurrence model, to and from `RRULE` |
 | `layout` | Overlap columns and all-day lanes |
 | `paint`, `style`, `widgets`, `theme` | Drawing helpers, widget styles, the shared controls, and the design tokens (`theme.rs` is the handoff's, unchanged) |
 
+### `config.toml`
+
+Preferences you set on purpose live in `config.toml`, in the platform config directory
+(`~/Library/Application Support/IcedCal/config.toml` on a Mac, `~/.config/IcedCal` on
+Linux; `ICEDCAL_CONFIG` names another file). It is created with comments on first run.
+The Settings window edits the same file with `toml_edit`, so comments and hand edits
+stay, and the window picks up changes to the file within a second.
+
+```toml
+theme = "dusk"          # dark, dark-hard, dark-soft, light, light-hard, light-soft, or your own
+week_start = "monday"
+clock = "24h"           # or "12h"
+
+[themes.dusk]
+name = "Dusk"           # shown in the theme lists
+base = "dark"           # start from a built-in theme…
+bg0 = "#232a2e"         # …and change any colour token (#rgb, #rrggbb or #rrggbbaa)
+green = "#9fc282"
+
+[[accounts]]
+name = "Fastmail"
+url = "https://caldav.fastmail.com/"
+username = "me@fastmail.com"
+password = "app-password"   # plain text; the file is written readable by you only
+```
+
+A theme can set any token from `theme.rs`, base colours (`bg0`, `fg`, `green`, …) or
+roles (`surface`, `primary`, `cal_green_fill`, …). A base colour you change also moves
+the roles the base theme draws from it: changing `bg0` changes `surface`, changing
+`green` changes the primary button and the green calendar. Mistakes in the file are
+listed in Settings and the rest of the file still applies.
+
+### Accounts
+
+Each account is a CalDAV server: its calendars appear in the sidebar under its name and
+sync when the window opens, every five minutes, a moment after each change you make,
+and on "Sync now" in Settings. Changes are saved here first and uploaded with ETag
+checks. If an event changed on the server before your change reached it, the server's
+version is kept and a toast says so. Read-only calendars are listed but take no edits.
+Removing an account removes its calendars from this computer only.
+
+An account is identified by its server address and username, so renaming it keeps the
+local copy; changing either starts a fresh one.
+
+Calendars can have any colour (Settings, Calendars). The six design colours adapt to the
+theme; any other colour gets an event fill mixed for the theme in use. An account
+calendar starts with the colour the server gives it, and a colour you pick is sent back
+to the server (except for read-only calendars).
+
+### Data
+
 Data lives in the platform data directory (`~/Library/Application Support/IcedCal` on a
-Mac); set `ICEDCAL_DATA_DIR` to use another. It holds `settings.json`, `calendars.json`
-and `events/<calendar>/<uid>.ics`. On first run there are two empty calendars,
+Mac); set `ICEDCAL_DATA_DIR` to use another (`config.toml` then sits there too). The
+app keeps its own state there as JSON, not for editing: `settings.json` (days, zoom,
+sidebar, view), `calendars.json`, `sync.json` (ETags, sync tokens, uploads still to
+do), and `events/<calendar>/<id>.ics`. On first run there are two empty calendars,
 Personal and Work.
 
 Two iced details shaped the drawing code; see the comments in `paint.rs` and `style.rs`:
@@ -116,17 +178,22 @@ clicking through it:
 ICEDCAL_SNAPSHOT=/tmp/month.png ICEDCAL_SNAPSHOT_STEPS="m" cargo run -p icedcal-app -- --demo
 ```
 
-Steps are keys (`m`, `9`, `?`, `esc`, `right`, ...), `select` and `open` (an event in
-view), `theme:N` and `resize:WxH`.
+Steps are keys (`m`, `9`, `?`, `esc`, `del`, `right`, ...), `select` and `open` (an
+event in view), `theme:N`, `settings:general|accounts|calendars|new`, `wait:MS` and
+`resize:WxH`; `ICEDCAL_SNAPSHOT_WAIT` delays the first step (say, for a first sync).
+
+`scripts/test-radicale.sh` also runs the window's sync (`sync::live`) against Radicale:
+uploads, a server change, a conflict, a colour, a move off the account, and reopening.
 
 Fonts (SIL OFL 1.1), icons (Lucide, ISC) and the Everforest palette (MIT) are bundled;
 their licences are in `crates/icedcal-app/assets/licenses`.
 
 ### Not done yet
 
-- CalDAV accounts: the window works on local calendars only. Connecting `store` to
-  `caldav` sync needs account settings and credential storage, which the design does not
-  cover yet.
+- Account calendars cannot be created, renamed or deleted from the window, and local
+  calendars cannot be added or renamed either; the core can do the server side.
+- Only username and password logins (HTTP Basic). No OAuth, so Google Calendar is out.
+- Changes not yet uploaded are lost if their account is removed from `config.toml`.
 - Keyboard focus inside the grids: Tab does not walk through events, and arrow keys do not
   move the selection. Events are reached with the pointer or through search.
 - Dragging all-day events, and dragging in the month grid. Both open the editor on

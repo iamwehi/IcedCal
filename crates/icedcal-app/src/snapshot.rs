@@ -5,10 +5,12 @@
 //! ICEDCAL_SNAPSHOT=/tmp/week.png ICEDCAL_SNAPSHOT_STEPS="m" icedcal --demo
 //! ```
 //!
-//! Steps are separated by spaces: a single character is that key; `esc`, `enter`,
+//! Steps are separated by spaces: a single character is that key; `esc`, `enter`, `del`,
 //! `left`, `right` are those keys; `select` selects the first timed event in view;
-//! `open` opens it in the editor; `theme:N` picks the Nth theme; `resize:WxH` resizes
-//! the window.
+//! `open` opens it in the editor; `theme:N` picks the Nth theme; `settings:TAB` opens
+//! Settings at general, accounts or calendars; `resize:WxH` resizes the window.
+//! `wait:N` holds the screenshot back N ms (say, for an upload).
+//! `ICEDCAL_SNAPSHOT_WAIT` (ms, default 1500) delays the steps, e.g. for a first sync.
 
 use std::time::Duration;
 
@@ -30,33 +32,79 @@ pub fn start() -> Task<Message> {
     if path().is_none() {
         return Task::none();
     }
-    Task::perform(tokio::time::sleep(Duration::from_millis(1500)), |_| Message::SnapshotSteps)
+    // ICEDCAL_SNAPSHOT_WAIT gives a first sync time to finish.
+    let wait = std::env::var("ICEDCAL_SNAPSHOT_WAIT").ok().and_then(|s| s.parse().ok()).unwrap_or(1500);
+    Task::perform(tokio::time::sleep(Duration::from_millis(wait)), |_| Message::SnapshotSteps)
 }
 
 pub fn run_steps(app: &mut App) -> Task<Message> {
     let steps = std::env::var("ICEDCAL_SNAPSHOT_STEPS").unwrap_or_default();
     let mut tasks = Vec::new();
     for step in steps.split_whitespace() {
-        let key = |k: Key| Message::Key { key: k, modifiers: Modifiers::default(), captured: false };
+        let key = |k: Key| Message::Key {
+            key: k,
+            modifiers: Modifiers::default(),
+            captured: false,
+        };
         let msg = match step {
             "esc" => key(Key::Named(Named::Escape)),
+            "del" => key(Key::Named(Named::Delete)),
+            s if s.starts_with("wait:") => {
+                let ms = s[5..].parse().unwrap_or(1000);
+                tasks.push(Task::perform(tokio::time::sleep(Duration::from_millis(ms)), |_| ()).discard());
+                continue;
+            }
             "enter" => key(Key::Named(Named::Enter)),
             "left" => key(Key::Named(Named::ArrowLeft)),
             "right" => key(Key::Named(Named::ArrowRight)),
             "select" | "open" => {
-                let Some(inst) = app.instances.iter().filter(|i| !i.is_bar() && !i.description.is_empty()).nth(1).cloned() else {
+                let Some(inst) = app
+                    .instances
+                    .iter()
+                    .filter(|i| !i.is_bar() && !i.description.is_empty())
+                    .nth(1)
+                    .or_else(|| app.instances.iter().find(|i| !i.is_bar()))
+                    .cloned()
+                else {
                     continue;
                 };
-                let first = Message::Grid(crate::timegrid::GridMsg::Select(Some(inst.id.clone()), None));
+                let first = Message::Grid(crate::timegrid::GridMsg::Select(
+                    Some(inst.id.clone()),
+                    None,
+                ));
                 tasks.push(app.update(first));
                 if step == "select" {
                     continue;
                 }
                 Message::EditSelected
             }
+            s if s.starts_with("settings:") => {
+                use crate::settings_ui::{SetMsg, Tab};
+                tasks.push(app.update(Message::OpenSettings));
+                let tab = match &s[9..] {
+                    "accounts" | "new" => Tab::Accounts,
+                    "calendars" => Tab::Calendars,
+                    _ => Tab::General,
+                };
+                tasks.push(app.update(Message::Settings(SetMsg::Tab(tab))));
+                if &s[9..] == "new" {
+                    tasks.push(app.update(Message::Settings(SetMsg::NewAccount)));
+                    tasks.push(app.update(Message::Settings(SetMsg::Url("caldav.example".into()))));
+                    tasks.push(app.update(Message::Settings(SetMsg::SaveAccount)));
+                }
+                if &s[9..] == "calendars" {
+                    // Open the colour picker of the first account calendar, if any.
+                    let cal = app.store.calendars.iter().find(|c| c.account.is_some()).or(app.store.calendars.first());
+                    if let Some(id) = cal.map(|c| c.id.clone()) {
+                        tasks.push(app.update(Message::Settings(SetMsg::ColorOpen(id))));
+                    }
+                }
+                continue;
+            }
             s if s.starts_with("theme:") => {
                 let i: usize = s[6..].parse().unwrap_or(0);
-                Message::Theme(crate::theme::ThemeId::ALL[i % crate::theme::ThemeId::ALL.len()])
+                let options = app.config.theme_options();
+                Message::Theme(options[i % options.len()].key.clone())
             }
             s if s.starts_with("resize:") => {
                 let (w, h) = s[7..].split_once('x').unwrap_or(("1440", "900"));
@@ -132,7 +180,11 @@ fn crc32(data: &[u8]) -> u32 {
     for &byte in data {
         crc ^= byte as u32;
         for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc

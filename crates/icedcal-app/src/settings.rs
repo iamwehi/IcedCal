@@ -1,4 +1,5 @@
-//! What the window remembers between sessions (spec 3, "Settings to keep").
+//! What the window remembers between sessions (spec 3, "Settings to keep"). Preferences
+//! a person sets on purpose (theme, week start, clock) live in `config.toml` instead.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,26 +18,18 @@ pub enum View {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    #[serde(with = "theme_name")]
-    pub theme: ThemeId,
     pub days: u32,
     pub hour_height: f32,
     pub sidebar: bool,
-    /// 0 = Monday … 6 = Sunday.
-    pub week_start: usize,
-    pub h24: bool,
     pub view: View,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            theme: ThemeId::Dark,
             days: 7,
             hour_height: crate::theme::size::HOUR_H_DEFAULT,
             sidebar: true,
-            week_start: 0,
-            h24: true,
             view: View::Grid,
         }
     }
@@ -64,20 +57,20 @@ impl Settings {
     }
 }
 
-mod theme_name {
-    use super::ThemeId;
-    use serde::{Deserialize, Deserializer, Serializer};
+/// Preferences an older `settings.json` kept, to seed a new `config.toml`.
+#[derive(Debug, Default, Deserialize)]
+pub struct Legacy {
+    pub theme: Option<String>,
+    pub week_start: Option<usize>,
+    pub h24: Option<bool>,
+}
 
-    pub fn serialize<S: Serializer>(t: &ThemeId, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(super::theme_key(*t))
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<ThemeId, D::Error> {
-        let name = String::deserialize(d)?;
-        Ok(ThemeId::ALL
-            .into_iter()
-            .find(|t| super::theme_key(*t) == name)
-            .unwrap_or(ThemeId::Dark))
+impl Legacy {
+    pub fn load(dir: &Path) -> Legacy {
+        fs::read_to_string(Settings::path(dir))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
     }
 }
 
