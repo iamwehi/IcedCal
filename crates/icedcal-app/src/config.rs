@@ -142,7 +142,7 @@ impl AccountDef {
             .url
             .trim_end_matches('/')
             .bytes()
-            .chain([b'\n'])
+            .chain(*b"\n")
             .chain(self.username.bytes())
         {
             h ^= b as u64;

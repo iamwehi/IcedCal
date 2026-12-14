@@ -132,6 +132,8 @@ pub async fn run(job: Job) -> Report {
     report
 }
 
+// caldav::Error is large (it carries URLs), but this returns it once per sync, not in a loop.
+#[allow(clippy::result_large_err)]
 async fn steps(job: Job, report: &mut Report) -> Result<(), Error> {
     let start = Url::parse(job.def.url.trim())?;
     let client = CalDavClient::new(Credentials::Basic {
