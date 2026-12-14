@@ -208,7 +208,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
-      - run: nix build --print-build-logs .#icedcal
+      # path:, not .: this repository uses SHA-256 object IDs, which Nix's git
+      # fetcher (libgit2) cannot open. path: copies the directory without git.
+      - run: nix build --print-build-logs "path:$PWD#icedcal"
       - run: test -x result/bin/icedcal && ls result/share/applications
 
   release:

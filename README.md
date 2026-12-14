@@ -295,7 +295,9 @@ publish, with these for x86_64 and aarch64 Linux and Apple silicon Macs:
 
 Every file is listed in `SHA256SUMS` and signed with cosign; `release.yml` shows how to
 verify. On NixOS, `flake.nix` builds from source (`nix run github:iamwehi/IcedCal`, or
-its `overlays.default` in a configuration); the release checks that it builds.
+its `overlays.default` in a configuration); the release checks that it builds. In a
+checkout, build it with `nix build "path:$PWD"`: this repository uses SHA-256 object
+IDs, which Nix cannot read, so `nix build .` fails.
 
 The cargo-packager and cargo-generate-rpm settings are in `crates/icedcal-app/Cargo.toml`;
 icons, the desktop entry, the Flatpak manifest and the Nix package are in `packaging/`.
