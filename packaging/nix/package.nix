@@ -4,7 +4,8 @@
   lib,
   stdenv,
   rustPlatform,
-  cmake,
+  pkg-config,
+  aws-lc,
   makeWrapper,
   wayland,
   libxkbcommon,
@@ -57,8 +58,10 @@ rustPlatform.buildRustPackage {
   # not allow on every platform.
   doCheck = false;
 
-  # cmake for aws-lc-sys (rustls' crypto), if its build falls back to it.
-  nativeBuildInputs = [ cmake ] ++ lib.optionals stdenv.hostPlatform.isLinux [ makeWrapper ];
+  # rustPlatform sets AWS_LC_SYS_USE_SYSTEM=1, so aws-lc-sys (rustls' crypto)
+  # links nixpkgs' aws-lc, found through pkg-config, instead of building its own.
+  nativeBuildInputs = [ pkg-config ] ++ lib.optionals stdenv.hostPlatform.isLinux [ makeWrapper ];
+  buildInputs = [ aws-lc ];
 
   postInstall = lib.optionalString stdenv.hostPlatform.isLinux ''
     wrapProgram $out/bin/icedcal --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath runtimeLibs}
