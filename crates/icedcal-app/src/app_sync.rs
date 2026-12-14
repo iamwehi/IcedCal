@@ -46,7 +46,12 @@ impl App {
         let mut gone: Vec<String> = self.accounts.drain(..).map(|a| a.id).collect();
         // Calendars of an account removed from the file while the window was closed.
         if startup {
-            gone.extend(self.store.calendars.iter().filter_map(|c| c.account.clone()));
+            gone.extend(
+                self.store
+                    .calendars
+                    .iter()
+                    .filter_map(|c| c.account.clone()),
+            );
         }
         gone.retain(|id| !next.iter().any(|a: &AccountState| &a.id == id));
         gone.sort();
@@ -54,7 +59,11 @@ impl App {
         for id in &gone {
             self.store.drop_account(id);
         }
-        let fresh: Vec<String> = next.iter().filter(|a| a.last_sync.is_none() && !a.syncing).map(|a| a.id.clone()).collect();
+        let fresh: Vec<String> = next
+            .iter()
+            .filter(|a| a.last_sync.is_none() && !a.syncing)
+            .map(|a| a.id.clone())
+            .collect();
         self.accounts = next;
         if !startup {
             for id in fresh {
@@ -107,7 +116,9 @@ impl App {
                 continue;
             }
             a.scheduled = true;
-            tasks.push(Task::perform(tokio::time::sleep(SETTLE), move |_| Message::SyncDue(id.clone())));
+            tasks.push(Task::perform(tokio::time::sleep(SETTLE), move |_| {
+                Message::SyncDue(id.clone())
+            }));
         }
         Task::batch(tasks)
     }
@@ -137,9 +148,15 @@ impl App {
                 format!("{lost} events changed on {name} before your changes reached them; the server's versions were kept.")
             });
         } else if unreadable > 0 {
-            self.say(format!("{unreadable} events on {name} could not be read and are not shown."));
+            self.say(format!(
+                "{unreadable} events on {name} could not be read and are not shown."
+            ));
         }
         self.refresh();
-        if again { self.sync_account(&id) } else { Task::none() }
+        if again {
+            self.sync_account(&id)
+        } else {
+            Task::none()
+        }
     }
 }

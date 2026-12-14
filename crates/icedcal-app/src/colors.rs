@@ -16,7 +16,9 @@ pub enum Tint {
 
 /// The colours offered in the picker beyond the six named ones: Everforest's orange
 /// and aqua, which have no calendar role in the design, and a few more.
-pub const EXTRA: [&str; 6] = ["#e69875", "#83c092", "#7fa4e6", "#c49ae6", "#b5a07a", "#e6c34f"];
+pub const EXTRA: [&str; 6] = [
+    "#e69875", "#83c092", "#7fa4e6", "#c49ae6", "#b5a07a", "#e6c34f",
+];
 
 impl Tint {
     pub const NAMED: [Tint; 6] = [
@@ -116,7 +118,12 @@ pub fn parse_hex(s: &str) -> Option<Rgba> {
             Some(Rgba::new(d(0)?, d(1)?, d(2)?, 1.0))
         }
         6 => Some(Rgba::new(byte(0)?, byte(2)?, byte(4)?, 1.0)),
-        8 => Some(Rgba::new(byte(0)?, byte(2)?, byte(4)?, byte(6)? as f32 / 255.0)),
+        8 => Some(Rgba::new(
+            byte(0)?,
+            byte(2)?,
+            byte(4)?,
+            byte(6)? as f32 / 255.0,
+        )),
         _ => None,
     }
 }
@@ -125,7 +132,13 @@ pub fn hex(c: Rgba) -> String {
     if c.a >= 1.0 {
         format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
     } else {
-        format!("#{:02x}{:02x}{:02x}{:02x}", c.r, c.g, c.b, (c.a * 255.0).round() as u8)
+        format!(
+            "#{:02x}{:02x}{:02x}{:02x}",
+            c.r,
+            c.g,
+            c.b,
+            (c.a * 255.0).round() as u8
+        )
     }
 }
 
@@ -142,10 +155,19 @@ mod tests {
     #[test]
     fn parses_names_and_hex() {
         assert_eq!(Tint::parse("Blue"), Some(Tint::Named(CalColor::Blue)));
-        assert_eq!(Tint::parse("#E69875"), Some(Tint::Rgb(Rgba::new(230, 152, 117, 1.0))));
-        assert_eq!(Tint::parse("f80"), Some(Tint::Rgb(Rgba::new(255, 136, 0, 1.0))));
+        assert_eq!(
+            Tint::parse("#E69875"),
+            Some(Tint::Rgb(Rgba::new(230, 152, 117, 1.0)))
+        );
+        assert_eq!(
+            Tint::parse("f80"),
+            Some(Tint::Rgb(Rgba::new(255, 136, 0, 1.0)))
+        );
         assert_eq!(Tint::parse("#12345"), None);
-        assert_eq!(Tint::parse("#e6987580").map(|t| t.label()), Some("#e6987580".into()));
+        assert_eq!(
+            Tint::parse("#e6987580").map(|t| t.label()),
+            Some("#e6987580".into())
+        );
     }
 
     /// A custom colour's fill lands near the design's own: the named red, given as
@@ -157,7 +179,9 @@ mod tests {
             let (tuned, mark) = p.cal(CalColor::Red);
             let (fill, _) = Tint::Rgb(mark).colors(p);
             let d = |a: u8, b: u8| (a as i32 - b as i32).abs();
-            let worst = d(fill.r, tuned.r).max(d(fill.g, tuned.g)).max(d(fill.b, tuned.b));
+            let worst = d(fill.r, tuned.r)
+                .max(d(fill.g, tuned.g))
+                .max(d(fill.b, tuned.b));
             assert!(worst <= 16, "{t:?}: {fill:?} vs {tuned:?}");
         }
     }

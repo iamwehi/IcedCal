@@ -33,7 +33,7 @@ fn toolbar_right_width() -> f32 {
     let seg = SEG_W.iter().sum::<f32>() + 2.0 * 2.0 + 2.0 * 2.0 + 2.0;
     let stepper = |v: f32| 3.0 + 24.0 + 2.0 + v + 2.0 + 24.0 + 3.0 + 2.0;
     let zoom = stepper(DAYS_W) + 8.0 + stepper(HOURS_W);
-    seg + zoom + 2.0 * 32.0 + new_event_width() + 5.0 * 8.0
+    seg + zoom + 3.0 * 32.0 + new_event_width() + 6.0 * 8.0
 }
 
 impl App {
@@ -44,6 +44,9 @@ impl App {
             main = main.push(self.sidebar(p));
         }
         main = main.push(self.grid(p));
+        if self.tasks_open {
+            main = main.push(self.tasks_panel(p));
+        }
         let base = column![self.toolbar(p), main]
             .width(Length::Fill)
             .height(Length::Fill);
@@ -72,7 +75,11 @@ impl App {
             layers.push(scrim(p, self.scope_dialog(p), None));
         }
         if self.settings_ui.is_some() {
-            layers.push(scrim(p, self.settings_view(p), Some(Message::Settings(crate::settings_ui::SetMsg::Close))));
+            layers.push(scrim(
+                p,
+                self.settings_view(p),
+                Some(Message::Settings(crate::settings_ui::SetMsg::Close)),
+            ));
         }
         if self.shortcuts {
             layers.push(scrim(
@@ -209,12 +216,29 @@ impl App {
             zoom,
             widgets::icon_button(
                 p,
+                "list-checks",
+                if self.tasks_open {
+                    "Hide tasks"
+                } else {
+                    "Show tasks"
+                },
+                Some(Message::ToggleTasks),
+                self.tasks_open
+            ),
+            widgets::icon_button(
+                p,
                 "keyboard",
                 "Keyboard shortcuts",
                 Some(Message::Shortcuts(true)),
                 false
             ),
-            widgets::icon_button(p, "settings", "Settings", Some(Message::OpenSettings), false),
+            widgets::icon_button(
+                p,
+                "settings",
+                "Settings",
+                Some(Message::OpenSettings),
+                false
+            ),
             container(widgets::text_button(
                 p,
                 Btn::Primary,
@@ -263,26 +287,47 @@ impl App {
         );
         // With accounts, calendars come in groups: this computer's, then each account's.
         let grouped = !self.accounts.is_empty();
-        let mut groups: Vec<(Option<&str>, Option<String>, Option<&crate::app::AccountState>)> = vec![(None, None, None)];
+        let mut groups: Vec<(
+            Option<&str>,
+            Option<String>,
+            Option<&crate::app::AccountState>,
+        )> = vec![(None, None, None)];
         if grouped {
             groups[0].1 = Some("On this computer".into());
-            groups.extend(self.accounts.iter().map(|a| (Some(a.id.as_str()), Some(a.def.name.clone()), Some(a))));
+            groups.extend(
+                self.accounts
+                    .iter()
+                    .map(|a| (Some(a.id.as_str()), Some(a.def.name.clone()), Some(a))),
+            );
         }
         for (account, title, state) in groups {
-            let mine: Vec<_> = self.store.calendars.iter().filter(|c| c.account.as_deref() == account).collect();
+            let mine: Vec<_> = self
+                .store
+                .calendars
+                .iter()
+                .filter(|c| c.account.as_deref() == account)
+                .collect();
             if let Some(title) = title {
                 if mine.is_empty() && account.is_none() {
                     continue;
                 }
-                let mut head = row![styled(title, weighted(ts::CAPTION, 600)).color(c(p.text_muted))]
-                    .spacing(6)
-                    .align_y(Alignment::Center)
-                    .padding(Padding { top: 8.0, bottom: 2.0, ..Padding::ZERO });
+                let mut head =
+                    row![styled(title, weighted(ts::CAPTION, 600)).color(c(p.text_muted))]
+                        .spacing(6)
+                        .align_y(Alignment::Center)
+                        .padding(Padding {
+                            top: 8.0,
+                            bottom: 2.0,
+                            ..Padding::ZERO
+                        });
                 match state {
-                    Some(a) if a.syncing => head = head.push(styled("Syncing…", ts::CAPTION).color(c(p.text_faint))),
+                    Some(a) if a.syncing => {
+                        head = head.push(styled("Syncing…", ts::CAPTION).color(c(p.text_faint)))
+                    }
                     Some(a) if a.error.is_some() => {
                         let tip = a.error.as_deref().unwrap_or_default();
-                        head = head.push(widgets::tip(p, icon("info", 14.0, c(p.cal_red_mark)), tip));
+                        head =
+                            head.push(widgets::tip(p, icon("info", 14.0, c(p.cal_red_mark)), tip));
                     }
                     _ => {}
                 }
@@ -303,12 +348,12 @@ impl App {
         let theme = column![
             styled("Theme", ts::LABEL).color(c(p.text_muted)),
             pick_list(themes, current, |t| Message::Theme(t.key))
-            .font(style::sans(400))
-            .text_size(14)
-            .padding([6, 10])
-            .width(Length::Fill)
-            .style(style::pick_list_style(p, false))
-            .menu_style(style::menu_style(p)),
+                .font(style::sans(400))
+                .text_size(14)
+                .padding([6, 10])
+                .width(Length::Fill)
+                .style(style::pick_list_style(p, false))
+                .menu_style(style::menu_style(p)),
         ]
         .spacing(4);
         let content = column![mini, cals, space::vertical(), theme]
@@ -440,6 +485,20 @@ impl App {
             lines += (text_width(&s, ts::BODY) / (POP_W - 58.0)).ceil().max(1.0) * 20.0 + 8.0;
             col = col.push(row_of("repeat", styled(s, ts::BODY).into()));
         }
+        if !inst.alarms.is_empty() {
+            let words: Vec<String> = inst
+                .alarms
+                .iter()
+                .map(|a| {
+                    let edge = icedcal_core::Related::Start;
+                    crate::reminders::Reminder::from_alarm(a, inst.all_day, edge)
+                        .describe(self.h24, self.tz, edge)
+                })
+                .collect();
+            let s = words.join(", ");
+            lines += (text_width(&s, ts::BODY) / (POP_W - 58.0)).ceil().max(1.0) * 20.0 + 8.0;
+            col = col.push(row_of("bell", styled(s, ts::BODY).into()));
+        }
         if !inst.location.is_empty() {
             lines += (text_width(&inst.location, ts::BODY) / (POP_W - 58.0))
                 .ceil()
@@ -500,7 +559,7 @@ impl App {
         let width = 380.0;
         let mut col = Column::new();
         if self.results.is_empty() {
-            col = col.push(container(styled("No events match.", ts::BODY)).padding(8));
+            col = col.push(container(styled("Nothing matches.", ts::BODY)).padding(8));
         }
         for (i, hit) in self.results.iter().enumerate() {
             let title = if hit.instance.title.trim().is_empty() {
@@ -543,16 +602,25 @@ impl App {
             .as_ref()
             .expect("scope dialog without a question");
         let del = matches!(ask.action, ScopeAction::Delete);
-        let heading = match ask.action {
-            ScopeAction::Delete => "Delete repeating event",
-            ScopeAction::Move(_) => "Move repeating event",
-            ScopeAction::Edit { .. } => "Change repeating event",
+        let task = ask.instance.task.is_some();
+        let heading = match (&ask.action, task) {
+            (ScopeAction::Delete, false) => "Delete repeating event",
+            (ScopeAction::Move(_), false) => "Move repeating event",
+            (ScopeAction::Edit { .. }, false) => "Change repeating event",
+            (ScopeAction::Delete, true) => "Delete repeating task",
+            (ScopeAction::Move(_), true) => "Move repeating task",
+            (ScopeAction::Edit { .. }, true) => "Change repeating task",
+        };
+        let labels = if task {
+            ["This one", "This and following ones", "All of them"]
+        } else {
+            ["This event", "This and following events", "All events"]
         };
         let mut opts = Column::new().spacing(2);
         for (scope, label) in [
-            (EditScope::ThisOccurrence, "This event"),
-            (EditScope::ThisAndFollowing, "This and following events"),
-            (EditScope::AllOccurrences, "All events"),
+            (EditScope::ThisOccurrence, labels[0]),
+            (EditScope::ThisAndFollowing, labels[1]),
+            (EditScope::AllOccurrences, labels[2]),
         ] {
             if scope == EditScope::ThisOccurrence && !ask.allow_this {
                 continue;
@@ -639,6 +707,8 @@ impl App {
                 "Events",
                 &[
                     ("N", "New event"),
+                    ("Shift N", "New task"),
+                    ("Shift T", "Show or hide tasks"),
                     ("Enter", "Edit the selected event"),
                     ("Delete", "Delete the selected event"),
                     ("Ctrl Z", "Undo"),

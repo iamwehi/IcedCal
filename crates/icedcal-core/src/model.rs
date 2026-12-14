@@ -1,7 +1,7 @@
 //! Typed access to events and todos.
 //!
 //! [`Item`] wraps a VEVENT or VTODO [`Component`] and reads/writes its properties in
-//! place, so anything we do not model (attendees, alarms, X- properties written by
+//! place, so anything we do not model (attendees, X- properties written by
 //! other clients) is preserved when an item is edited and uploaded again.
 //!
 //! [`CalendarObject`] is one CalDAV resource: a VCALENDAR holding one UID, i.e. a

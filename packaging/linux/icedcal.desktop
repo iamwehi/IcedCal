@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=IcedCal
+GenericName=Calendar
+Comment=Calendar and tasks for CalDAV accounts
+Exec=icedcal
+Icon=icedcal
+Terminal=false
+Categories=Office;Calendar;ProjectManagement;
+Keywords=calendar;caldav;events;tasks;todo;reminders;
+StartupNotify=true
+StartupWMClass=io.github.iamwehi.IcedCal

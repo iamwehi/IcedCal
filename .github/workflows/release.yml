@@ -1,0 +1,242 @@
+name: Release
+
+# Push a tag like v0.2.0, matching the version in Cargo.toml, on a commit CI has
+# passed. The result is a draft release to check and publish:
+#
+#   Linux (x86_64, aarch64)  .deb and Arch package (cargo-packager), .rpm
+#                            (cargo-generate-rpm), Flatpak (packaging/flatpak)
+#   macOS (Apple silicon)    IcedCal.app in a .dmg (cargo-packager)
+#   NixOS                    flake.nix, built here to check it still builds
+#
+# Every file is listed in SHA256SUMS and signed with cosign (keyless, through
+# GitHub's OIDC token); verify with
+#   cosign verify-blob --bundle FILE.sigstore.json \
+#     --certificate-identity-regexp 'https://github.com/iamwehi/IcedCal/' \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com FILE
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PACKAGER_VERSION: "0.11.8"
+  CARGO_GENERATE_RPM_VERSION: "0.21.1"
+
+jobs:
+  verify-ci:
+    name: Wait for CI on this commit
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for ci.yml to succeed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 30); do
+            result=$(gh run list --commit "$GITHUB_SHA" --workflow ci.yml --limit 1 \
+              --json status,conclusion --jq '.[0] // empty')
+            if [ -z "$result" ]; then
+              echo "Attempt $i/30: no CI run for $GITHUB_SHA yet; waiting 60s."
+              sleep 60
+              continue
+            fi
+            status=$(jq -r .status <<<"$result")
+            conclusion=$(jq -r .conclusion <<<"$result")
+            if [ "$status" = completed ]; then
+              [ "$conclusion" = success ] && { echo "CI passed."; exit 0; }
+              echo "::error::CI finished with conclusion: $conclusion"
+              exit 1
+            fi
+            echo "Attempt $i/30: CI is $status; waiting 60s."
+            sleep 60
+          done
+          echo "::error::Timed out waiting for CI."
+          exit 1
+
+  verify-version:
+    name: Check the tag matches Cargo.toml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - shell: bash
+        run: |
+          set -euo pipefail
+          # Skipped in the script rather than with `if:`, because a skipped job
+          # also skips every job that needs it.
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "Not a tag build; skipping."
+            exit 0
+          fi
+          want="${GITHUB_REF_NAME#v}"
+          have=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          if [ "$have" != "$want" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but Cargo.toml says $have. Bump the version in Cargo.toml (and Cargo.lock), then tag again."
+            exit 1
+          fi
+          echo "Cargo.toml version $have matches $GITHUB_REF_NAME."
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: [verify-ci, verify-version]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            packager-formats: deb,pacman
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            packager-formats: deb,pacman
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            packager-formats: dmg
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Cache the packaging tools
+        id: cache-tools
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/cargo-packager
+            ~/.cargo/bin/cargo-generate-rpm
+          key: tools-${{ env.CARGO_PACKAGER_VERSION }}-${{ env.CARGO_GENERATE_RPM_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+      - name: Install cargo-packager
+        if: steps.cache-tools.outputs.cache-hit != 'true'
+        run: cargo install cargo-packager --version "$CARGO_PACKAGER_VERSION" --locked
+      - name: Install cargo-generate-rpm
+        if: steps.cache-tools.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        run: cargo install cargo-generate-rpm --version "$CARGO_GENERATE_RPM_VERSION" --locked
+
+      - name: Build
+        run: cargo build --release --locked -p icedcal-app --target ${{ matrix.target }}
+
+      - name: Package (cargo-packager)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Paths in the packager config are relative to crates/icedcal-app, and
+          # cargo-packager changes into it, so the output directory is absolute.
+          cargo packager --release -p icedcal-app \
+            --target ${{ matrix.target }} \
+            --formats ${{ matrix.packager-formats }} \
+            --out-dir "$PWD/dist/installers"
+
+      - name: Package (rpm)
+        if: runner.os == 'Linux'
+        run: |
+          cargo generate-rpm -p crates/icedcal-app \
+            --target ${{ matrix.target }} \
+            --output dist/installers/
+
+      - name: Package (Flatpak)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Flathub's image has a current flatpak-builder and the runtime. It runs
+          # privileged over the checkout, so it is pinned to the multi-arch index
+          # digest of the freedesktop-26.08 tag; to update, resolve that tag again.
+          docker run --rm --privileged --user root --entrypoint bash \
+            -e ICEDCAL_FLATPAK_VERSION="${GITHUB_REF_NAME#v}" \
+            -e ICEDCAL_FLATPAK_OWNER="$(id -u):$(id -g)" \
+            -v "$PWD:/src" \
+            -w /src \
+            ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08@sha256:4af4be9319276c61228212d1c712c8492e8825def18db7bdd5a88af51bb78e60 \
+            -lc 'packaging/flatpak/build.sh "target/${{ matrix.target }}/release/icedcal" dist/installers'
+
+      - name: Name the files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/out
+          stem="icedcal-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          for f in dist/installers/*; do
+            [ -f "$f" ] || continue
+            base=$(basename "$f")
+            case "$base" in
+              # cargo-packager's pacman format is a filesystem tarball plus a
+              # PKGBUILD naming it (makepkg -si next to both installs it). Both
+              # Linux legs write a PKGBUILD, so it gets the target in its name,
+              # and its source= follows the tarball's new name. cargo-packager
+              # derives pkgname from the product name ("iced-cal").
+              IcedCal_*.tar.gz) mv "$f" "dist/out/$stem.pkg.tar.gz" ;;
+              PKGBUILD)
+                sed -E -e "s|^source=\(.*\)\$|source=(\"$stem.pkg.tar.gz\")|" \
+                  -e 's|^pkgname=.*|pkgname=icedcal|' "$f" > "dist/out/$stem.PKGBUILD"
+                grep -qxF "source=(\"$stem.pkg.tar.gz\")" "dist/out/$stem.PKGBUILD" || {
+                  echo "::error::The PKGBUILD has no one-line source=() to point at $stem.pkg.tar.gz"
+                  exit 1
+                }
+                rm "$f"
+                ;;
+              *.dmg)     mv "$f" "dist/out/$stem.dmg" ;;
+              *.deb)     mv "$f" "dist/out/$stem.deb" ;;
+              *.rpm)     mv "$f" "dist/out/$stem.rpm" ;;
+              *.flatpak) mv "$f" "dist/out/$stem.flatpak" ;;
+              *)         mv "$f" "dist/out/$base" ;;
+            esac
+          done
+          ls -l dist/out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: dist/out/*
+          if-no-files-found: error
+
+  nix:
+    name: Nix flake builds
+    needs: verify-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - run: nix build --print-build-logs .#icedcal
+      - run: test -x result/bin/icedcal && ls result/share/applications
+
+  release:
+    name: Draft the release
+    needs: [build, nix]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS
+      - uses: sigstore/cosign-installer@v4
+      - name: Sign
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          for f in *; do
+            cosign sign-blob --yes "$f" --bundle "$f.sigstore.json"
+          done
+      - uses: softprops/action-gh-release@v3
+        with:
+          draft: true
+          generate_release_notes: true
+          files: dist/*
+          fail_on_unmatched_files: true

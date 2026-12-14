@@ -1,0 +1,40 @@
+# Staged by packaging/flatpak/build.sh next to the release binary, the desktop
+# file, the metainfo and the icons. Source paths are relative to that staging
+# directory, not this checkout.
+id: io.github.iamwehi.IcedCal
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
+command: icedcal
+default-branch: stable
+finish-args:
+  # Wayland, and X11 only when Wayland is unavailable.
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # wgpu talks to Vulkan/GL through the host GPU.
+  - --device=dri
+  # CalDAV servers.
+  - --share=network
+  # Reminders are shown as desktop notifications.
+  - --talk-name=org.freedesktop.Notifications
+modules:
+  - name: icedcal
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 icedcal /app/bin/icedcal
+      - install -Dm644 io.github.iamwehi.IcedCal.desktop /app/share/applications/io.github.iamwehi.IcedCal.desktop
+      - install -Dm644 io.github.iamwehi.IcedCal.metainfo.xml /app/share/metainfo/io.github.iamwehi.IcedCal.metainfo.xml
+      - install -Dm644 icon.svg /app/share/icons/hicolor/scalable/apps/io.github.iamwehi.IcedCal.svg
+      - install -Dm644 icon-256.png /app/share/icons/hicolor/256x256/apps/io.github.iamwehi.IcedCal.png
+    sources:
+      - type: file
+        path: icedcal
+      - type: file
+        path: io.github.iamwehi.IcedCal.desktop
+      - type: file
+        path: io.github.iamwehi.IcedCal.metainfo.xml
+      - type: file
+        path: icon.svg
+      - type: file
+        path: icon-256.png

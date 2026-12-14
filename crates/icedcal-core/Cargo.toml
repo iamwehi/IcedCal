@@ -1,7 +1,10 @@
 [package]
 name = "icedcal-core"
-version = "0.1.0"
-edition = "2024"
+description = "CalDAV client and iCalendar handling for IcedCal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
 
 [dependencies]
 chrono = "0.4.46"

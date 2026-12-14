@@ -1,17 +1,21 @@
-//! The event form: a working copy of one event that is handed back on Save.
+//! The event and task form: a working copy of one event or task that is handed back
+//! on Save. A task has a due date (or none) where an event has a start and an end.
 
 use std::fmt;
 
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
+use chrono_tz::Tz;
 use iced::widget::{
     Id, button, column, container, pick_list, row, scrollable, space, text_editor, text_input,
 };
 use iced::{Alignment, Element, Length, Padding};
+use icedcal_core::{Alarm, ItemKind, Related};
 
 use crate::dates::{
     WD_LETTER, WD_LONG, add_days, add_months, at_minutes, day_diff, first_of_month, fmt_date,
     fmt_minutes, minutes_of, parse_time, start_of_day, wd,
 };
+use crate::reminders::{Defaults, Reminder, Unit, days_phrase};
 use crate::rules::{Freq, MonthMode, Preset, Rule, position_in_month};
 use crate::store::{Calendar, Instance};
 use crate::style::{self, Btn, c, icon, styled, weighted};
@@ -45,6 +49,17 @@ pub enum DateTarget {
     Until,
 }
 
+/// One reminder in the form, with the alarm it came from.
+pub struct ReminderRow {
+    pub value: Reminder,
+    original: Option<Alarm>,
+    amount_text: String,
+    time_text: String,
+}
+
+/// Most reminders one event takes in the form.
+const MAX_REMINDERS: usize = 8;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ends {
     Never,
@@ -53,7 +68,8 @@ pub enum Ends {
 }
 
 pub struct Editor {
-    /// The occurrence being edited; `None` for a new event.
+    pub kind: ItemKind,
+    /// The occurrence being edited; `None` for a new event or task.
     pub target: Option<Instance>,
     pub title: String,
     pub start: NaiveDateTime,
@@ -72,6 +88,20 @@ pub struct Editor {
     open_date: Option<DateTarget>,
     picker_month: NaiveDate,
     pub h24: bool,
+    pub reminders: Vec<ReminderRow>,
+    original_alarms: Vec<Alarm>,
+    defaults: Defaults,
+    tz: Tz,
+    /// Tasks: has a due date, which `start` holds (and `end` repeats).
+    pub dated: bool,
+    /// Tasks: 1 (highest) to 9.
+    pub priority: Option<u8>,
+}
+
+/// What a task brings to the form.
+pub struct TaskSetup {
+    pub dated: bool,
+    pub priority: Option<u8>,
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +124,14 @@ pub enum EditorMsg {
     MonthMode(MonthMode),
     Ends(Ends),
     Count(String),
+    AddReminder,
+    RemoveReminder(usize),
+    ReminderAmount(usize, String),
+    ReminderUnit(usize, UnitChoice),
+    ReminderDays(usize, DayChoice),
+    ReminderTime(usize, String),
+    Dated(bool),
+    Priority(PriorityChoice),
     Save,
     Cancel,
     Delete,
@@ -143,6 +181,55 @@ impl fmt::Display for FreqChoice {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnitChoice {
+    unit: Unit,
+    amount: u32,
+}
+
+impl fmt::Display for UnitChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} before", self.unit.word(self.amount))
+    }
+}
+
+/// How many days before an all-day event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DayChoice(u32);
+
+/// A task's priority in the form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PriorityChoice(pub Option<u8>);
+
+impl fmt::Display for PriorityChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(priority_word(self.0))
+    }
+}
+
+/// RFC 5545's three levels: 1–4 high, 5 medium, 6–9 low.
+pub fn priority_word(p: Option<u8>) -> &'static str {
+    match p {
+        None | Some(0) => "None",
+        Some(1..=4) => "High",
+        Some(5) => "Medium",
+        Some(_) => "Low",
+    }
+}
+
+impl fmt::Display for DayChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&days_phrase(self.0))
+    }
+}
+
+/// The alarms of an event as the form starts, and how new ones are made.
+pub struct ReminderSetup {
+    pub alarms: Vec<Alarm>,
+    pub defaults: Defaults,
+    pub tz: Tz,
+}
+
 impl Editor {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -156,12 +243,21 @@ impl Editor {
         location: String,
         description: &str,
         h24: bool,
+        reminders: ReminderSetup,
+        task: Option<TaskSetup>,
     ) -> Self {
+        let kind = if task.is_some() {
+            ItemKind::Todo
+        } else {
+            ItemKind::Event
+        };
+        let edge = edge_of(kind);
         let custom = match &rule {
             RuleState::Rule(r) => Preset::of(Some(r), start.date()) == Preset::Custom,
             _ => false,
         };
         let mut e = Editor {
+            kind,
             target,
             title,
             start,
@@ -180,6 +276,21 @@ impl Editor {
             open_date: None,
             picker_month: first_of_month(start.date()),
             h24,
+            reminders: reminders
+                .alarms
+                .iter()
+                .map(|a| ReminderRow {
+                    value: Reminder::from_alarm(a, all_day, edge),
+                    original: Some(a.clone()),
+                    amount_text: String::new(),
+                    time_text: String::new(),
+                })
+                .collect(),
+            original_alarms: reminders.alarms,
+            defaults: reminders.defaults,
+            tz: reminders.tz,
+            dated: task.as_ref().is_none_or(|t| t.dated),
+            priority: task.and_then(|t| t.priority),
         };
         e.sync_texts();
         e
@@ -189,9 +300,25 @@ impl Editor {
         self.target.is_none()
     }
 
+    pub fn is_task(&self) -> bool {
+        self.kind == ItemKind::Todo
+    }
+
+    /// What reminders count from: an event's start, a task's due time.
+    fn edge(&self) -> Related {
+        edge_of(self.kind)
+    }
+
+    /// Tasks: the due time, if it has one.
+    pub fn due(&self) -> Option<NaiveDateTime> {
+        self.dated.then_some(self.start)
+    }
+
     /// The range ends before it starts and cannot be saved.
     pub fn is_bad(&self) -> bool {
-        if self.all_day {
+        if self.is_task() {
+            false
+        } else if self.all_day {
             self.end <= self.start
         } else {
             self.end < self.start
@@ -200,6 +327,100 @@ impl Editor {
 
     pub fn rule_changed(&self) -> bool {
         self.rule != self.original_rule
+    }
+
+    /// The alarms as the form has them now.
+    pub fn alarms(&self) -> Vec<Alarm> {
+        self.reminders
+            .iter()
+            .map(|r| {
+                r.value
+                    .to_alarm(r.original.as_ref(), self.all_day, self.edge())
+            })
+            .collect()
+    }
+
+    /// The alarms, if the form changed them.
+    pub fn changed_alarms(&self) -> Option<Vec<Alarm>> {
+        let now = self.alarms();
+        (now != self.original_alarms).then_some(now)
+    }
+
+    /// A reminder to add: the default if it is not there yet, else the first common
+    /// one that is not.
+    fn next_reminder(&self) -> Reminder {
+        let defaults = if self.is_task() {
+            None
+        } else {
+            self.defaults.for_event(self.all_day).cloned()
+        };
+        let common: Vec<Reminder> = if self.is_task() && self.all_day {
+            [0, 1]
+                .map(|days| Reminder::DayAt {
+                    days,
+                    minutes: 9 * 60,
+                })
+                .to_vec()
+        } else if self.is_task() {
+            vec![
+                Reminder::minutes_before(0),
+                Reminder::minutes_before(15),
+                Reminder::Before {
+                    amount: 1,
+                    unit: Unit::Hours,
+                },
+                Reminder::Before {
+                    amount: 1,
+                    unit: Unit::Days,
+                },
+            ]
+        } else if self.all_day {
+            [0, 1, 7]
+                .map(|days| Reminder::DayAt {
+                    days,
+                    minutes: 9 * 60,
+                })
+                .to_vec()
+        } else {
+            vec![
+                Reminder::minutes_before(15),
+                Reminder::Before {
+                    amount: 1,
+                    unit: Unit::Hours,
+                },
+                Reminder::Before {
+                    amount: 1,
+                    unit: Unit::Days,
+                },
+                Reminder::minutes_before(0),
+            ]
+        };
+        defaults
+            .into_iter()
+            .chain(common.iter().cloned())
+            .find(|r| !self.reminders.iter().any(|row| row.value == *r))
+            .unwrap_or_else(|| common[0].clone())
+    }
+
+    /// Reminders follow the switch to or from all day. In a new event, the default
+    /// for one kind becomes the default for the other.
+    fn convert_reminders(&mut self, all_day: bool) {
+        let (old_default, new_default) = (
+            self.defaults.for_event(!all_day).cloned(),
+            self.defaults.for_event(all_day).cloned(),
+        );
+        let is_new = self.is_new() && !self.is_task();
+        self.reminders.retain_mut(|row| {
+            if is_new && old_default.as_ref() == Some(&row.value) {
+                match &new_default {
+                    Some(d) => row.value = d.clone(),
+                    None => return false,
+                }
+            } else {
+                row.value = row.value.for_all_day(all_day);
+            }
+            true
+        });
     }
 
     pub fn description_text(&self) -> String {
@@ -213,6 +434,15 @@ impl Editor {
         if let RuleState::Rule(r) = &self.rule {
             self.interval_text = r.interval.to_string();
             self.count_text = r.count.unwrap_or(10).to_string();
+        }
+        for row in &mut self.reminders {
+            match &row.value {
+                Reminder::Before { amount, .. } => row.amount_text = amount.to_string(),
+                Reminder::DayAt { minutes, .. } => {
+                    row.time_text = fmt_minutes(*minutes as i64, self.h24)
+                }
+                Reminder::Kept(_) => {}
+            }
         }
     }
 
@@ -246,7 +476,9 @@ impl Editor {
             {
                 self.set_start_time(m);
             }
-            if let Some(m) = parse_time(&self.to_text)
+            if self.is_task() {
+                self.end = self.start;
+            } else if let Some(m) = parse_time(&self.to_text)
                 && m != minutes_of(self.end)
             {
                 self.set_end_time(m);
@@ -279,6 +511,8 @@ impl Editor {
                 | EditorMsg::ToText(_)
                 | EditorMsg::Interval(_)
                 | EditorMsg::Count(_)
+                | EditorMsg::ReminderAmount(..)
+                | EditorMsg::ReminderTime(..)
         ) {
             self.commit_times();
         }
@@ -342,6 +576,12 @@ impl Editor {
                 } else {
                     self.start = at_minutes(self.start.date(), 9 * 60);
                     self.end = self.start + Duration::hours(1);
+                }
+                if self.is_task() {
+                    self.end = self.start;
+                }
+                if on != self.all_day {
+                    self.convert_reminders(on);
                 }
                 self.all_day = on;
                 self.sync_texts();
@@ -431,6 +671,68 @@ impl Editor {
                     r.count = Some(n.clamp(1, 999));
                 }
             }
+            EditorMsg::AddReminder => {
+                if self.reminders.len() < MAX_REMINDERS {
+                    let value = self.next_reminder();
+                    self.reminders.push(ReminderRow {
+                        value,
+                        original: None,
+                        amount_text: String::new(),
+                        time_text: String::new(),
+                    });
+                    self.sync_texts();
+                }
+            }
+            EditorMsg::RemoveReminder(i) => {
+                if i < self.reminders.len() {
+                    self.reminders.remove(i);
+                }
+            }
+            EditorMsg::ReminderAmount(i, t) => {
+                if let Some(row) = self.reminders.get_mut(i) {
+                    row.amount_text = t.chars().filter(char::is_ascii_digit).take(3).collect();
+                    if let (Ok(n), Reminder::Before { amount, .. }) =
+                        (row.amount_text.parse::<u32>(), &mut row.value)
+                    {
+                        *amount = n;
+                    }
+                }
+            }
+            EditorMsg::ReminderUnit(i, choice) => {
+                if let Some(Reminder::Before { unit, .. }) =
+                    self.reminders.get_mut(i).map(|r| &mut r.value)
+                {
+                    *unit = choice.unit;
+                }
+            }
+            EditorMsg::ReminderDays(i, DayChoice(d)) => {
+                if let Some(Reminder::DayAt { days, .. }) =
+                    self.reminders.get_mut(i).map(|r| &mut r.value)
+                {
+                    *days = d;
+                }
+            }
+            EditorMsg::ReminderTime(i, t) => {
+                if let Some(row) = self.reminders.get_mut(i) {
+                    if let (Some(m), Reminder::DayAt { minutes, .. }) =
+                        (parse_time(&t), &mut row.value)
+                    {
+                        *minutes = m as u32;
+                    }
+                    row.time_text = t;
+                }
+            }
+            EditorMsg::Dated(on) => {
+                self.dated = on;
+                if !on {
+                    self.rule = RuleState::None;
+                    self.custom = false;
+                    self.open_date = None;
+                    self.reminders
+                        .retain(|r| matches!(r.value, Reminder::Kept(_)));
+                }
+            }
+            EditorMsg::Priority(PriorityChoice(p)) => self.priority = p,
             EditorMsg::Save => {
                 return if self.is_bad() {
                     Outcome::None
@@ -466,10 +768,11 @@ impl Editor {
 
         let head = row![
             styled(
-                if self.is_new() {
-                    "New event"
-                } else {
-                    "Edit event"
+                match (self.is_task(), self.is_new()) {
+                    (false, true) => "New event",
+                    (false, false) => "Edit event",
+                    (true, true) => "New task",
+                    (true, false) => "Edit task",
                 },
                 ts::HEADING
             ),
@@ -530,13 +833,50 @@ impl Editor {
         let bad = self.is_bad();
         let from_bad = parse_time(&self.from_text).is_none();
         let to_bad = parse_time(&self.to_text).is_none() || bad;
-        let mut when = row![wide(
-            "Starts",
-            date_btn(DateTarget::Start, self.start.date())
-        )]
-        .spacing(8)
-        .align_y(Alignment::End);
-        if !self.all_day {
+        let mut when = row![].spacing(8).align_y(Alignment::End);
+        if self.is_task() {
+            if self.dated {
+                when = when.push(wide("Due", date_btn(DateTarget::Start, self.start.date())));
+                if !self.all_day {
+                    when = when.push(field(
+                        "At",
+                        time_field(&self.from_text, EditorMsg::FromText, from_bad),
+                    ));
+                }
+                when = when
+                    .push(widgets::switch(
+                        p,
+                        "All day",
+                        self.all_day,
+                        EditorMsg::AllDay,
+                    ))
+                    .push(widgets::icon_button(
+                        p,
+                        "x",
+                        "No due date",
+                        Some(EditorMsg::Dated(false)),
+                        false,
+                    ));
+            } else {
+                when = when.push(field(
+                    "Due",
+                    widgets::text_button(
+                        p,
+                        Btn::Ghost,
+                        Some("calendar"),
+                        "Add a due date",
+                        None,
+                        Some(EditorMsg::Dated(true)),
+                    ),
+                ));
+            }
+        } else {
+            when = when.push(wide(
+                "Starts",
+                date_btn(DateTarget::Start, self.start.date()),
+            ));
+        }
+        if !self.all_day && !self.is_task() {
             when = when
                 .push(field(
                     "From",
@@ -547,14 +887,16 @@ impl Editor {
                     time_field(&self.to_text, EditorMsg::ToText, to_bad),
                 ));
         }
-        when = when
-            .push(wide("Ends", date_btn(DateTarget::End, self.last_day())))
-            .push(widgets::switch(
-                p,
-                "All day",
-                self.all_day,
-                EditorMsg::AllDay,
-            ));
+        if !self.is_task() {
+            when = when
+                .push(wide("Ends", date_btn(DateTarget::End, self.last_day())))
+                .push(widgets::switch(
+                    p,
+                    "All day",
+                    self.all_day,
+                    EditorMsg::AllDay,
+                ));
+        }
 
         let mut body = column![title, when].spacing(12);
         if matches!(self.open_date, Some(DateTarget::Start | DateTarget::End)) {
@@ -609,10 +951,11 @@ impl Editor {
             .width(Length::Fill)
             .style(style::pick_list_style(p, false))
             .menu_style(style::menu_style(p));
-        // Read-only calendars take no new events; the event's own stays listed.
+        // Read-only calendars take no new events; the event's own stays listed. Nor do
+        // calendars for the other kind.
         let cals: Vec<CalChoice> = calendars
             .iter()
-            .filter(|c| !c.read_only || c.id == self.calendar)
+            .filter(|c| (!c.read_only && c.takes(self.kind)) || c.id == self.calendar)
             .map(|c| CalChoice {
                 id: c.id.clone(),
                 name: c.name.clone(),
@@ -645,18 +988,55 @@ impl Editor {
         })
         .height(32)
         .style(style::field_box(p, false));
-        body = body.push(
-            row![
-                field("Repeat", repeat.into()),
-                field("Calendar", calendar.into())
-            ]
-            .spacing(12),
-        );
+        if self.is_task() {
+            let mut levels: Vec<PriorityChoice> = [None, Some(1), Some(5), Some(9)]
+                .into_iter()
+                .map(PriorityChoice)
+                .collect();
+            // A priority from another app stays as it is unless changed.
+            if let Some(i) = levels
+                .iter()
+                .position(|l| priority_word(l.0) == priority_word(self.priority))
+            {
+                levels[i] = PriorityChoice(self.priority);
+            }
+            let priority = pick_list(
+                levels,
+                Some(PriorityChoice(self.priority)),
+                EditorMsg::Priority,
+            )
+            .font(style::sans(400))
+            .text_size(14)
+            .padding([6, 10])
+            .width(Length::Fill)
+            .style(style::pick_list_style(p, false))
+            .menu_style(style::menu_style(p));
+            let mut line = row![].spacing(12);
+            if self.dated {
+                line = line.push(field("Repeat", repeat.into()));
+            }
+            body = body.push(
+                line.push(field("List", calendar.into()))
+                    .push(field("Priority", priority.into())),
+            );
+        } else {
+            body = body.push(
+                row![
+                    field("Repeat", repeat.into()),
+                    field("Calendar", calendar.into())
+                ]
+                .spacing(12),
+            );
+        }
 
         if self.custom
             && let RuleState::Rule(r) = &self.rule
         {
             body = body.push(self.recurrence(p, r, today));
+        }
+
+        if !self.is_task() || self.dated || !self.reminders.is_empty() {
+            body = body.push(field("Reminders", self.reminder_rows(p)));
         }
 
         let location = container(
@@ -674,11 +1054,21 @@ impl Editor {
         .padding([0, 10])
         .height(32)
         .style(style::field_box(p, false));
-        body = body.push(field("Location", location.into()));
+        if !self.is_task() {
+            body = body.push(field("Location", location.into()));
+        }
         body = body.push(field(
-            "Description",
+            if self.is_task() {
+                "Notes"
+            } else {
+                "Description"
+            },
             text_editor(&self.description)
-                .placeholder("Notes, agenda, links")
+                .placeholder(if self.is_task() {
+                    "Notes, links"
+                } else {
+                    "Notes, agenda, links"
+                })
                 .on_action(EditorMsg::Description)
                 .size(14)
                 .line_height(iced::widget::text::LineHeight::Absolute(20.into()))
@@ -736,6 +1126,121 @@ impl Editor {
             .max_height(760)
             .style(style::panel(p, true))
             .into()
+    }
+
+    fn reminder_rows<'a>(&'a self, p: &'static Palette) -> Element<'a, EditorMsg> {
+        let mut col = column![].spacing(6);
+        for (i, row_state) in self.reminders.iter().enumerate() {
+            let controls: Element<'a, EditorMsg> = match &row_state.value {
+                Reminder::Before { amount, unit } => {
+                    let choices: Vec<UnitChoice> = Unit::ALL
+                        .iter()
+                        .map(|u| UnitChoice {
+                            unit: *u,
+                            amount: *amount,
+                        })
+                        .collect();
+                    let current = UnitChoice {
+                        unit: *unit,
+                        amount: *amount,
+                    };
+                    row![
+                        text_input("", &row_state.amount_text)
+                            .on_input(move |t| EditorMsg::ReminderAmount(i, t))
+                            .on_submit(EditorMsg::CommitTimes)
+                            .font(style::mono(500))
+                            .size(14)
+                            .padding([5, 10])
+                            .align_x(Alignment::Center)
+                            .width(64)
+                            .style(style::text_input_style(p, row_state.amount_text.is_empty())),
+                        pick_list(choices, Some(current), move |u| EditorMsg::ReminderUnit(
+                            i, u
+                        ))
+                        .font(style::sans(400))
+                        .text_size(14)
+                        .padding([6, 10])
+                        .width(168)
+                        .style(style::pick_list_style(p, false))
+                        .menu_style(style::menu_style(p)),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                    .into()
+                }
+                Reminder::DayAt { days, .. } => {
+                    let mut choices: Vec<DayChoice> =
+                        [0, 1, 2, 3, 7, 14].into_iter().map(DayChoice).collect();
+                    if !choices.contains(&DayChoice(*days)) {
+                        choices.push(DayChoice(*days));
+                        choices.sort_by_key(|d| d.0);
+                    }
+                    row![
+                        pick_list(choices, Some(DayChoice(*days)), move |d| {
+                            EditorMsg::ReminderDays(i, d)
+                        })
+                        .font(style::sans(400))
+                        .text_size(14)
+                        .padding([6, 10])
+                        .width(168)
+                        .style(style::pick_list_style(p, false))
+                        .menu_style(style::menu_style(p)),
+                        styled("at", ts::BODY),
+                        text_input("", &row_state.time_text)
+                            .on_input(move |t| EditorMsg::ReminderTime(i, t))
+                            .on_submit(EditorMsg::CommitTimes)
+                            .font(style::mono(500))
+                            .size(14)
+                            .padding([5, 10])
+                            .align_x(Alignment::Center)
+                            .width(96)
+                            .style(style::text_input_style(
+                                p,
+                                parse_time(&row_state.time_text).is_none()
+                            )),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                    .into()
+                }
+                Reminder::Kept(_) => container(styled(
+                    row_state.value.describe(self.h24, self.tz, self.edge()),
+                    ts::BODY,
+                ))
+                .center_y(32)
+                .into(),
+            };
+            col = col.push(
+                row![
+                    icon("bell", 16.0, c(p.text)),
+                    controls,
+                    space::horizontal(),
+                    widgets::icon_button_sm(
+                        p,
+                        "x",
+                        "Remove reminder",
+                        Some(EditorMsg::RemoveReminder(i)),
+                        false
+                    ),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            );
+        }
+        let can_add = self.reminders.len() < MAX_REMINDERS && (!self.is_task() || self.dated);
+        col = col.push(row![widgets::text_button(
+            p,
+            Btn::Ghost,
+            Some("plus"),
+            if self.reminders.is_empty() {
+                "Add a reminder"
+            } else {
+                "Add another"
+            },
+            None,
+            can_add.then_some(EditorMsg::AddReminder),
+        )]);
+        col.into()
     }
 
     fn picker<'a>(&'a self, p: &'static Palette, today: NaiveDate) -> Element<'a, EditorMsg> {
@@ -945,5 +1450,13 @@ impl Editor {
                 ..container::Style::default()
             })
             .into()
+    }
+}
+
+/// What an item's reminders count from: an event's start, a task's due time.
+pub fn edge_of(kind: ItemKind) -> Related {
+    match kind {
+        ItemKind::Event => Related::Start,
+        ItemKind::Todo => Related::End,
     }
 }

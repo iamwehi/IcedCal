@@ -13,15 +13,18 @@ mod dates;
 mod editor;
 mod layout;
 mod monthgrid;
+mod notify;
 mod paint;
+mod reminders;
 mod rules;
 mod seed;
 mod settings;
 mod settings_ui;
 mod snapshot;
 mod store;
-mod sync;
 mod style;
+mod sync;
+mod tasks;
 mod theme;
 mod timegrid;
 #[cfg(test)]
@@ -104,7 +107,15 @@ fn main() -> iced::Result {
         (false, Some(path)) => config::ConfigFile::on_disk(path),
         (_, path) => config::ConfigFile::in_memory(path.as_deref()),
     };
-    let boot = move || App::new(store.clone(), dir.clone(), settings.clone(), tz, config.clone());
+    let boot = move || {
+        App::new(
+            store.clone(),
+            dir.clone(),
+            settings.clone(),
+            tz,
+            config.clone(),
+        )
+    };
     let app = iced::application(boot, App::update, App::view);
     // Fonts go in before the first text is laid out; see `style::font_faces`.
     let app = style::font_faces()
@@ -117,6 +128,12 @@ fn main() -> iced::Result {
         .window(iced::window::Settings {
             size: iced::Size::new(1440.0, 900.0),
             min_size: Some(iced::Size::new(960.0, 600.0)),
+            // Matches the .desktop file the packages install, so docks show its icon.
+            #[cfg(target_os = "linux")]
+            platform_specific: iced::window::settings::PlatformSpecific {
+                application_id: String::from("io.github.iamwehi.IcedCal"),
+                ..Default::default()
+            },
             ..iced::window::Settings::default()
         })
         .antialiasing(true)

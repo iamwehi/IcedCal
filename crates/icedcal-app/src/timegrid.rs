@@ -183,7 +183,9 @@ impl<'a> TimeGrid<'a> {
         let first = start_of_day(days[0]);
         let end = start_of_day(add_days(days[n - 1], 1));
         let mut bars = Vec::new();
-        let mut per_day: Vec<Vec<(usize, f32, f32, bool, bool)>> = vec![Vec::new(); n];
+        // Per day: (instance, start minute, end minute, began earlier, ends later).
+        type DayPiece = (usize, f32, f32, bool, bool);
+        let mut per_day: Vec<Vec<DayPiece>> = vec![Vec::new(); n];
         for (idx, inst) in instances.iter().enumerate() {
             if (inst.end <= first && inst.end != inst.start) || inst.start >= end {
                 continue;

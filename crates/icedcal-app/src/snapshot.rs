@@ -7,7 +7,10 @@
 //!
 //! Steps are separated by spaces: a single character is that key; `esc`, `enter`, `del`,
 //! `left`, `right` are those keys; `select` selects the first timed event in view;
-//! `open` opens it in the editor; `theme:N` picks the Nth theme; `settings:TAB` opens
+//! `open` opens it in the editor; `select:TEXT` and `open:TEXT` take the first event
+//! whose title starts with TEXT (all-day ones too); `remind` adds a reminder in the
+//! editor; `tasks` shows the task list, `task:TEXT` opens the first task whose title
+//! starts with TEXT, `done:TEXT` ticks it off, `newtask` and `showdone` do what they say; `theme:N` picks the Nth theme; `settings:TAB` opens
 //! Settings at general, accounts or calendars; `resize:WxH` resizes the window.
 //! `wait:N` holds the screenshot back N ms (say, for an upload).
 //! `ICEDCAL_SNAPSHOT_WAIT` (ms, default 1500) delays the steps, e.g. for a first sync.
@@ -33,8 +36,13 @@ pub fn start() -> Task<Message> {
         return Task::none();
     }
     // ICEDCAL_SNAPSHOT_WAIT gives a first sync time to finish.
-    let wait = std::env::var("ICEDCAL_SNAPSHOT_WAIT").ok().and_then(|s| s.parse().ok()).unwrap_or(1500);
-    Task::perform(tokio::time::sleep(Duration::from_millis(wait)), |_| Message::SnapshotSteps)
+    let wait = std::env::var("ICEDCAL_SNAPSHOT_WAIT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1500);
+    Task::perform(tokio::time::sleep(Duration::from_millis(wait)), |_| {
+        Message::SnapshotSteps
+    })
 }
 
 pub fn run_steps(app: &mut App) -> Task<Message> {
@@ -51,21 +59,44 @@ pub fn run_steps(app: &mut App) -> Task<Message> {
             "del" => key(Key::Named(Named::Delete)),
             s if s.starts_with("wait:") => {
                 let ms = s[5..].parse().unwrap_or(1000);
-                tasks.push(Task::perform(tokio::time::sleep(Duration::from_millis(ms)), |_| ()).discard());
+                tasks.push(
+                    Task::perform(tokio::time::sleep(Duration::from_millis(ms)), |_| ()).discard(),
+                );
                 continue;
             }
             "enter" => key(Key::Named(Named::Enter)),
             "left" => key(Key::Named(Named::ArrowLeft)),
             "right" => key(Key::Named(Named::ArrowRight)),
-            "select" | "open" => {
-                let Some(inst) = app
-                    .instances
-                    .iter()
-                    .filter(|i| !i.is_bar() && !i.description.is_empty())
-                    .nth(1)
-                    .or_else(|| app.instances.iter().find(|i| !i.is_bar()))
-                    .cloned()
-                else {
+            "remind" => Message::Editor(crate::editor::EditorMsg::AddReminder),
+            "tasks" => Message::ToggleTasks,
+            "newtask" => Message::NewTask,
+            "showdone" => Message::ShowDone(true),
+            s if s.starts_with("task:") || s.starts_with("done:") => {
+                let t = s[5..].replace('_', " ");
+                let Some(task) = app.tasks.iter().find(|i| i.title.starts_with(t.as_str())) else {
+                    continue;
+                };
+                if s.starts_with("task:") {
+                    Message::OpenTask(task.id.clone())
+                } else {
+                    Message::TaskDone(task.id.clone(), true)
+                }
+            }
+            s if s.starts_with("select") || s.starts_with("open") => {
+                let named = s.split_once(':').map(|(_, t)| t.replace('_', " "));
+                let found = match &named {
+                    Some(t) => app
+                        .instances
+                        .iter()
+                        .find(|i| i.title.starts_with(t.as_str())),
+                    None => app
+                        .instances
+                        .iter()
+                        .filter(|i| !i.is_bar() && !i.description.is_empty())
+                        .nth(1)
+                        .or_else(|| app.instances.iter().find(|i| !i.is_bar())),
+                };
+                let Some(inst) = found.cloned() else {
                     continue;
                 };
                 let first = Message::Grid(crate::timegrid::GridMsg::Select(
@@ -73,7 +104,7 @@ pub fn run_steps(app: &mut App) -> Task<Message> {
                     None,
                 ));
                 tasks.push(app.update(first));
-                if step == "select" {
+                if step.starts_with("select") {
                     continue;
                 }
                 Message::EditSelected
@@ -94,7 +125,12 @@ pub fn run_steps(app: &mut App) -> Task<Message> {
                 }
                 if &s[9..] == "calendars" {
                     // Open the colour picker of the first account calendar, if any.
-                    let cal = app.store.calendars.iter().find(|c| c.account.is_some()).or(app.store.calendars.first());
+                    let cal = app
+                        .store
+                        .calendars
+                        .iter()
+                        .find(|c| c.account.is_some())
+                        .or(app.store.calendars.first());
                     if let Some(id) = cal.map(|c| c.id.clone()) {
                         tasks.push(app.update(Message::Settings(SetMsg::ColorOpen(id))));
                     }

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- IcedCal's app icon: a calendar page in the Everforest palette. -->
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="#2d353b"/>
+  <rect x="20" y="26" width="88" height="80" rx="12" fill="#d3c6aa"/>
+  <path d="M20 38a12 12 0 0 1 12-12h64a12 12 0 0 1 12 12v12H20z" fill="#a7c080"/>
+  <rect x="38" y="16" width="8" height="20" rx="4" fill="#9da9a0"/>
+  <rect x="82" y="16" width="8" height="20" rx="4" fill="#9da9a0"/>
+  <g fill="#475258">
+    <rect x="32" y="60" width="14" height="12" rx="3"/>
+    <rect x="57" y="60" width="14" height="12" rx="3"/>
+    <rect x="32" y="82" width="14" height="12" rx="3"/>
+    <rect x="57" y="82" width="14" height="12" rx="3"/>
+    <rect x="82" y="82" width="14" height="12" rx="3"/>
+  </g>
+  <rect x="82" y="60" width="14" height="12" rx="3" fill="#e67e80"/>
+</svg>

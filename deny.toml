@@ -1,0 +1,59 @@
+# cargo-deny: https://embarkstudios.github.io/cargo-deny/
+# Run with `cargo deny check`.
+
+[graph]
+# Check every platform IcedCal ships for, not just the host.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+]
+all-features = true
+
+[advisories]
+# Unmaintained crates are reported for direct dependencies only; deep in iced's
+# tree there is little we can do about them.
+unmaintained = "workspace"
+yanked = "deny"
+ignore = [
+    # chrono and chrono-tz are unmaintained, with no fixed version. Both crates and
+    # rrule (which needs chrono) run through all of icedcal-core; moving to jiff is
+    # its own piece of work. Remove these once that is done.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; jiff migration pending" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz unmaintained; jiff migration pending" },
+]
+
+[licenses]
+# Everything here is compatible with GPL-3.0-or-later.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.93
+
+[licenses.private]
+# The workspace crates are not published.
+ignore = true
+
+[bans]
+# iced, wgpu and winit pull in several versions of the windows-*, objc2 and
+# zbus families; duplicates are reported but do not fail the check.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

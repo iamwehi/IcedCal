@@ -170,6 +170,25 @@ pub fn fmt_period(first: NaiveDate, last: NaiveDate) -> String {
     }
 }
 
+/// "Sat 12 Dec".
+pub fn fmt_day(d: NaiveDate) -> String {
+    format!(
+        "{} {} {}",
+        WD_SHORT[wd(d)],
+        d.day(),
+        MON_SHORT[d.month0() as usize]
+    )
+}
+
+/// When a task is due: "Sat 12 Dec, 17:00", or "Sat 12 Dec" for a date.
+pub fn fmt_due(due: NaiveDateTime, all_day: bool, h24: bool) -> String {
+    if all_day {
+        fmt_day(due.date())
+    } else {
+        format!("{}, {}", fmt_day(due.date()), fmt_time(due, h24))
+    }
+}
+
 /// "Sat 12 Dec, 10:00 – 11:30", "Sat 12 Dec, all day", "Fri 11 Dec 22:00 – Sat 12 Dec 01:00".
 pub fn fmt_when(start: NaiveDateTime, end: NaiveDateTime, all_day: bool, h24: bool) -> String {
     let dm = |d: NaiveDate| {

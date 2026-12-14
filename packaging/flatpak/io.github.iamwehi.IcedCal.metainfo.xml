@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.iamwehi.IcedCal</id>
+  <name>IcedCal</name>
+  <summary>Calendar and tasks for CalDAV accounts</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.iamwehi">
+    <name>iamwehi</name>
+  </developer>
+  <description>
+    <p>
+      A desktop calendar that syncs with CalDAV servers. Week and month views with
+      drag to move and resize, repeating events, reminders shown as notifications,
+      and tasks in a list beside the calendar.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.iamwehi.IcedCal.desktop</launchable>
+  <url type="homepage">https://github.com/iamwehi/IcedCal</url>
+  <url type="bugtracker">https://github.com/iamwehi/IcedCal/issues</url>
+  <categories>
+    <category>Office</category>
+    <category>Calendar</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <!-- build.sh writes the version being built and its date here. -->
+    <release version="0.1.0" date="2026-12-13"/>
+  </releases>
+  <provides>
+    <binary>icedcal</binary>
+  </provides>
+</component>

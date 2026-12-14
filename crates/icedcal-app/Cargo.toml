@@ -4,24 +4,107 @@ description = "IcedCal's desktop window, built with iced"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [[bin]]
 name = "icedcal"
 path = "src/main.rs"
 
 [dependencies]
-chrono = "0.4"
-chrono-tz = "0.10"
+chrono = "0.4.46"
+chrono-tz = "0.10.4"
 dirs = "7.0.0"
 iana-time-zone = "0.1.65"
-iced = { version = "0.14", features = ["canvas", "svg", "tokio", "advanced"] }
+iced = { version = "0.14.0", features = ["canvas", "svg", "tokio", "advanced"] }
 icedcal-core = { path = "../icedcal-core" }
+notify-rust = "4.19.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1.54.2", features = ["time"] }
 toml_edit = { version = "0.25.21", features = ["serde"] }
 url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v4"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
+
+# Release packages; see .github/workflows/release.yml. Paths are relative to this
+# directory. cargo-packager makes the .deb, the Arch package and the macOS app and
+# DMG; cargo-generate-rpm the .rpm. Flatpak (packaging/flatpak/build.sh) and Nix
+# (flake.nix) are not cargo-packager formats.
+#
+# winit and wgpu load the windowing and GPU libraries at run time (dlopen), so the
+# binary does not link them: the keyboard libraries are needed everywhere, the rest
+# depend on the session (Wayland or X11) and the driver, and come with any desktop.
+[package.metadata.packager]
+product-name = "IcedCal"
+identifier = "io.github.iamwehi.IcedCal"
+description = "Calendar and tasks for CalDAV accounts"
+homepage = "https://github.com/iamwehi/IcedCal"
+authors = ["iamwehi <iamwehi@users.noreply.github.com>"]
+category = "Productivity"
+icons = [
+    "../../packaging/icons/32x32.png",
+    "../../packaging/icons/64x64.png",
+    "../../packaging/icons/128x128.png",
+    "../../packaging/icons/128x128@2x.png",
+    "../../packaging/icons/256x256.png",
+    "../../packaging/icons/512x512.png",
+    "../../packaging/icons/512x512@2x.png",
+]
+
+[[package.metadata.packager.binaries]]
+path = "icedcal"
+main = true
+
+[package.metadata.packager.deb]
+package-name = "icedcal"
+section = "utils"
+# Also used for the Arch package.
+desktop-template = "../../packaging/linux/icedcal.desktop"
+depends = ["libxkbcommon0", "libxkbcommon-x11-0"]
+
+[package.metadata.packager.deb.files]
+"../../packaging/icons/icedcal.svg" = "/usr/share/icons/hicolor/scalable/apps/icedcal.svg"
+
+[package.metadata.packager.pacman]
+depends = ["libxkbcommon", "libxkbcommon-x11", "wayland", "libx11", "libxcursor", "libxi", "libxrandr", "vulkan-icd-loader", "libglvnd"]
+
+[package.metadata.packager.pacman.files]
+"../../packaging/icons/icedcal.svg" = "/usr/share/icons/hicolor/scalable/apps/icedcal.svg"
+
+[package.metadata.packager.macos]
+minimum-system-version = "11.0"
+
+[package.metadata.packager.dmg]
+
+# Paths here are relative to the workspace root, where the release runs it.
+[package.metadata.generate-rpm]
+name = "icedcal"
+summary = "Calendar and tasks for CalDAV accounts"
+url = "https://github.com/iamwehi/IcedCal"
+assets = [
+    { source = "target/release/icedcal", dest = "/usr/bin/icedcal", mode = "755" },
+    { source = "packaging/linux/icedcal.desktop", dest = "/usr/share/applications/icedcal.desktop", mode = "644" },
+    { source = "packaging/icons/icedcal.svg", dest = "/usr/share/icons/hicolor/scalable/apps/icedcal.svg", mode = "644" },
+    { source = "packaging/icons/32x32.png", dest = "/usr/share/icons/hicolor/32x32/apps/icedcal.png", mode = "644" },
+    { source = "packaging/icons/64x64.png", dest = "/usr/share/icons/hicolor/64x64/apps/icedcal.png", mode = "644" },
+    { source = "packaging/icons/128x128.png", dest = "/usr/share/icons/hicolor/128x128/apps/icedcal.png", mode = "644" },
+    { source = "packaging/icons/256x256.png", dest = "/usr/share/icons/hicolor/256x256/apps/icedcal.png", mode = "644" },
+    { source = "packaging/icons/512x512.png", dest = "/usr/share/icons/hicolor/512x512/apps/icedcal.png", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/licenses/icedcal/LICENSE", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.requires]
+libxkbcommon = "*"
+libxkbcommon-x11 = "*"
+
+[package.metadata.generate-rpm.recommends]
+libwayland-client = "*"
+libwayland-cursor = "*"
+libX11 = "*"
+libXcursor = "*"
+libXi = "*"
+libXrandr = "*"
+vulkan-loader = "*"
+libglvnd-egl = "*"

@@ -152,8 +152,8 @@ impl<'a> MonthGrid<'a> {
                 for (it, &l) in items.iter_mut().zip(&lanes) {
                     it.lane = l;
                     if l >= g.max_lanes {
-                        for c in it.c0..=it.c1 {
-                            over[c] = true;
+                        for o in &mut over[it.c0..=it.c1] {
+                            *o = true;
                         }
                     }
                 }
@@ -170,8 +170,8 @@ impl<'a> MonthGrid<'a> {
                     if vis {
                         shown.push(it);
                     } else {
-                        for c in it.c0..=it.c1 {
-                            hidden[c] += 1;
+                        for h in &mut hidden[it.c0..=it.c1] {
+                            *h += 1;
                         }
                     }
                 }
