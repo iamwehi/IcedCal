@@ -175,8 +175,9 @@ jobs:
               # PKGBUILD naming it (makepkg -si next to both installs it). Both
               # Linux legs write a PKGBUILD, so it gets the target in its name,
               # and its source= follows the tarball's new name. cargo-packager
-              # derives pkgname from the product name ("iced-cal").
-              IcedCal_*.tar.gz) mv "$f" "dist/out/$stem.pkg.tar.gz" ;;
+              # derives pkgname from the product name ("iced-cal"); the tarball is
+              # named after the binary (icedcal_0.1.0_x86_64.tar.gz).
+              [Ii]ced[Cc]al_*.tar.gz) mv "$f" "dist/out/$stem.pkg.tar.gz" ;;
               PKGBUILD)
                 sed -E -e "s|^source=\(.*\)\$|source=(\"$stem.pkg.tar.gz\")|" \
                   -e 's|^pkgname=.*|pkgname=icedcal|' "$f" > "dist/out/$stem.PKGBUILD"
