@@ -48,6 +48,9 @@ pub struct Calendar {
     /// The picked colour has not reached the server yet.
     #[serde(default, skip_serializing_if = "is_false")]
     pub color_unsent: bool,
+    /// Renamed here, and the server does not have the new name yet.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub name_unsent: bool,
     /// Takes events. A server's task list does not.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub events: bool,
@@ -76,6 +79,7 @@ impl Calendar {
             read_only: false,
             color_pinned: false,
             color_unsent: false,
+            name_unsent: false,
             events: true,
             todos: true,
         }
@@ -395,9 +399,16 @@ impl Store {
         self.journal.take().unwrap_or_default()
     }
 
-    /// Put entries back as they were (undo), newest change first.
+    /// Put entries back as they were (undo), newest change first. An entry whose
+    /// calendar has been deleted since stays as it is.
     pub fn revert(&mut self, changes: Vec<(String, Option<Entry>)>) {
         for (id, old) in changes.into_iter().rev() {
+            if old
+                .as_ref()
+                .is_some_and(|e| self.calendar(&e.calendar).is_none())
+            {
+                continue;
+            }
             self.set_entry(&id, old);
         }
     }
@@ -573,12 +584,71 @@ impl Store {
         self.save_calendars();
     }
 
-    /// The server has the calendar's colour now.
-    pub fn color_sent(&mut self, calendar: &str) {
-        if let Some(c) = self.calendars.iter_mut().find(|c| c.id == calendar) {
-            c.color_unsent = false;
+    /// A new calendar, empty. Its id must be new.
+    pub fn add_calendar(&mut self, cal: Calendar) {
+        if self.calendar(&cal.id).is_none() {
+            self.calendars.push(cal);
+            self.save_calendars();
+        }
+    }
+
+    /// A name the person gave. An account's calendar sends it to the server.
+    pub fn rename_calendar(&mut self, calendar: &str, name: &str) {
+        if let Some(c) = self.calendars.iter_mut().find(|c| c.id == calendar)
+            && c.name != name
+        {
+            c.name = name.to_string();
+            c.name_unsent = c.account.is_some() && !c.read_only;
         }
         self.save_calendars();
+    }
+
+    /// The server has what a sync sent: the colour, and the name if it is still the
+    /// one sent (it may have been changed again meanwhile).
+    pub fn patch_sent(&mut self, calendar: &str, name: Option<&str>, color: bool) {
+        if let Some(c) = self.calendars.iter_mut().find(|c| c.id == calendar) {
+            if color {
+                c.color_unsent = false;
+            }
+            if name.is_some_and(|n| n == c.name) {
+                c.name_unsent = false;
+            }
+        }
+        self.save_calendars();
+    }
+
+    /// Delete a calendar and its events from this computer. For an account's calendar
+    /// the server's copy is deleted first, by the caller.
+    pub fn remove_calendar(&mut self, calendar: &str) {
+        self.drop_calendar(calendar);
+        self.save_calendars();
+        self.save_book();
+    }
+
+    /// Events and tasks in `calendar`, and how many of them have changes not yet sent.
+    pub fn count_in(&self, calendar: &str) -> (usize, usize) {
+        let mine = || self.entries.iter().filter(|e| e.calendar == calendar);
+        let unsent = mine().filter(|e| self.book.dirty.contains(&e.id)).count()
+            + self
+                .book
+                .tombstones
+                .iter()
+                .filter(|t| t.calendar == calendar)
+                .count();
+        (mine().count(), unsent)
+    }
+
+    /// Changes made here that `account` has not sent yet.
+    pub fn unsent_for(&self, account: &str) -> usize {
+        self.dirty()
+            .filter(|e| self.account_of(&e.calendar) == Some(account))
+            .count()
+            + self
+                .book
+                .tombstones
+                .iter()
+                .filter(|t| t.account == account)
+                .count()
     }
 
     /// Forget an account: its calendars and events leave this computer, unsent changes
@@ -630,7 +700,12 @@ impl Store {
             let id = remote_calendar_id(account, &s.href);
             match self.calendars.iter_mut().find(|c| c.id == id) {
                 Some(c) => {
-                    c.name = s.name.clone();
+                    // The address as listed, which may be spelled differently from
+                    // the one a calendar made here was given.
+                    c.href = Some(s.href.clone());
+                    if !c.name_unsent {
+                        c.name = s.name.clone();
+                    }
                     c.read_only = s.read_only;
                     c.events = s.events;
                     c.todos = s.todos;
@@ -651,6 +726,7 @@ impl Store {
                         read_only: s.read_only,
                         color_pinned: false,
                         color_unsent: false,
+                        name_unsent: false,
                         events: s.events,
                         todos: s.todos,
                     });
@@ -1571,5 +1647,88 @@ mod tests {
         store.server_calendars(acc, &[]);
         assert!(store.calendar(&cal).is_none());
         assert!(store.entries.iter().all(|e| e.calendar == "here"));
+    }
+
+    /// Calendars made, renamed and deleted here.
+    #[test]
+    fn calendars_made_here() {
+        let tz: Tz = "Europe/Berlin".parse().unwrap();
+        let dir = std::env::temp_dir().join(format!("icedcal-cals-{}", uuid::Uuid::new_v4()));
+        let mut store = Store::open(&dir).unwrap();
+        let mut errands = Calendar::local("errands", "Errands", Tint::Named(CalColor::Red));
+        errands.events = false;
+        store.add_calendar(errands);
+        store.rename_calendar("errands", "Chores");
+        let c = store.calendar("errands").unwrap();
+        assert_eq!(
+            (c.name.as_str(), c.events, c.todos),
+            ("Chores", false, true)
+        );
+        // On this computer, a name has nowhere to go.
+        assert!(!c.name_unsent);
+
+        // A change to an event in it, then the calendar goes: undo leaves it gone.
+        let id = store.add(
+            "errands",
+            new_task("Stamps", None, true, "", None, None, tz),
+        );
+        store.begin();
+        store.remove(&id);
+        let changes = store.end();
+        assert_eq!(store.count_in("errands"), (0, 0));
+        store.add("errands", new_task("Post", None, true, "", None, None, tz));
+        assert_eq!(store.count_in("errands"), (1, 0));
+        store.remove_calendar("errands");
+        store.revert(changes);
+        assert!(store.calendar("errands").is_none());
+        assert!(store.entries.iter().all(|e| e.calendar != "errands"));
+        assert!(!dir.join("events").join("errands").exists());
+
+        let store = Store::open(&dir).unwrap();
+        assert_eq!(
+            store
+                .calendars
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            ["personal", "work"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An account calendar's new name waits for the server, and a listing does not
+    /// put the old one back meanwhile.
+    #[test]
+    fn renames_wait_for_the_server() {
+        let acc = "0123456789abcdef";
+        let mut store = Store::in_memory(Vec::new(), Vec::new());
+        let listed = |name: &str, href: &str| ServerCalendar {
+            href: href.into(),
+            name: name.into(),
+            color: None,
+            read_only: false,
+            events: true,
+            todos: true,
+        };
+        store.server_calendars(acc, &[listed("Cal", "https://dav/cal/")]);
+        let cal = remote_calendar_id(acc, "https://dav/cal/");
+        store.rename_calendar(&cal, "Home");
+        assert!(store.calendar(&cal).unwrap().name_unsent);
+        assert_eq!(store.unsent_for(acc), 0);
+
+        store.server_calendars(acc, &[listed("Cal", "https://dav/cal/")]);
+        assert_eq!(store.calendar(&cal).unwrap().name, "Home");
+        // Sent, but renamed again meanwhile: the newer name still has to go.
+        store.rename_calendar(&cal, "House");
+        store.patch_sent(&cal, Some("Home"), false);
+        assert!(store.calendar(&cal).unwrap().name_unsent);
+        store.patch_sent(&cal, Some("House"), false);
+        assert!(!store.calendar(&cal).unwrap().name_unsent);
+
+        // The same calendar listed at a differently spelled address stays.
+        store.server_calendars(acc, &[listed("House", "https://dav/cal")]);
+        let c = store.calendar(&cal).unwrap();
+        assert_eq!(c.href.as_deref(), Some("https://dav/cal"));
+        assert_eq!(store.calendars.len(), 1);
     }
 }

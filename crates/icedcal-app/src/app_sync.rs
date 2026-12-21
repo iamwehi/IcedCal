@@ -40,6 +40,7 @@ impl App {
                     last_sync: None,
                     error: None,
                     scheduled: false,
+                    deleted: Vec::new(),
                 }),
             }
         }
@@ -124,11 +125,20 @@ impl App {
     }
 
     /// Take in what a sync did and found.
-    pub(crate) fn synced(&mut self, report: Report) -> Task<Message> {
+    pub(crate) fn synced(&mut self, mut report: Report) -> Task<Message> {
         let id = report.account.clone();
         let Some(pos) = self.accounts.iter().position(|a| a.id == id) else {
             return Task::none(); // removed while it ran
         };
+        let deleted = &mut self.accounts[pos].deleted;
+        if !deleted.is_empty() {
+            if let Some(listed) = &mut report.calendars {
+                // One the listing leaves out is gone for good: stop watching for it.
+                deleted.retain(|d| listed.iter().any(|c| &c.href == d));
+                listed.retain(|c| !deleted.contains(&c.href));
+            }
+            report.pulled.retain(|p| !deleted.contains(&p.href));
+        }
         let taken = sync::take(&mut self.store, &report);
         let (lost, unreadable) = (taken.lost, taken.unreadable);
 

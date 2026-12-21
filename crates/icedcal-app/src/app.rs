@@ -38,6 +38,8 @@ const REMIND_EVERY: Duration = Duration::from_secs(5);
 pub struct Toast {
     pub message: String,
     pub since: Instant,
+    /// It reports a change that Undo takes back.
+    pub undo: bool,
 }
 
 /// A change to a repeating event, waiting for "which part of the series?".
@@ -70,6 +72,9 @@ pub struct AccountState {
     pub error: Option<String>,
     /// A sync is on its way for changes made here.
     pub scheduled: bool,
+    /// Calendars deleted on the server from here, until a listing no longer has them:
+    /// a sync that listed them before they went must not bring them back.
+    pub deleted: Vec<String>,
 }
 
 pub struct App {
@@ -159,6 +164,10 @@ pub enum Message {
     Theme(String),
     OpenSettings,
     Settings(SetMsg),
+    /// Settings, Calendars, with the form for a new calendar open.
+    NewCalendar,
+    CalendarMade(Box<crate::settings_ui::Made>),
+    CalendarDeleted(Box<crate::settings_ui::Deleted>),
     ConfigCheck,
     SyncAll,
     SyncDue(String),
@@ -281,6 +290,7 @@ impl App {
         app.toast = problem.map(|message| Toast {
             message,
             since: Instant::now(),
+            undo: false,
         });
         app.reconcile_accounts(true);
         app.start = app.align_start(today, n);
@@ -351,6 +361,7 @@ impl App {
         self.toast = Some(Toast {
             message: message.into(),
             since: Instant::now(),
+            undo: false,
         });
     }
 
@@ -630,6 +641,7 @@ impl App {
                 self.toast = Some(Toast {
                     message: message.to_string(),
                     since: Instant::now(),
+                    undo: true,
                 });
             }
             Err(e) => {
@@ -637,6 +649,7 @@ impl App {
                 self.toast = Some(Toast {
                     message: e,
                     since: Instant::now(),
+                    undo: false,
                 });
             }
         }
@@ -1402,6 +1415,13 @@ impl App {
                 self.settings_ui = Some(SettingsUi::default());
             }
             Message::Settings(m) => return self.settings_update(m),
+            Message::NewCalendar => {
+                self.selected = None;
+                self.settings_ui = Some(SettingsUi::default());
+                return self.settings_update(SetMsg::NewCalendar);
+            }
+            Message::CalendarMade(m) => return self.calendar_made(*m),
+            Message::CalendarDeleted(d) => return self.calendar_deleted(*d),
             Message::ConfigCheck => {
                 if self.config_file.changed() {
                     match self.config_file.load(|_| {}) {

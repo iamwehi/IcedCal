@@ -103,8 +103,8 @@ accounts that sync, a colour of your choice for any calendar, reminders, and tas
 | `notify` | Which reminders are due, and showing them as system notifications |
 | `store` | Calendars, events and tasks on disk, one `.ics` file per event or task; what each account still has to upload |
 | `config` | `config.toml`: reading, checking, editing in place; custom theme palettes |
-| `settings_ui` | The Settings window |
-| `sync`, `app_sync` | One sync run against a server; when the window starts runs and takes in their results |
+| `settings_ui` | The Settings window: preferences, accounts (checked with the server before saving), and making, renaming and deleting calendars |
+| `sync`, `app_sync` | One sync run against a server; when the window starts runs and takes in their results. Also the one-off requests: checking a login, making and deleting a calendar |
 | `colors` | Calendar colours: the design's six, or any colour with a fill worked out per theme |
 | `rules` | The editor's recurrence model, to and from `RRULE` |
 | `layout` | Overlap columns and all-day lanes |
@@ -154,10 +154,31 @@ sync when the window opens, every five minutes, a moment after each change you m
 and on "Sync now" in Settings. Changes are saved here first and uploaded with ETag
 checks. If an event changed on the server before your change reached it, the server's
 version is kept and a toast says so. Read-only calendars are listed but take no edits.
-Removing an account removes its calendars from this computer only.
+Removing an account removes its calendars from this computer only; if changes made
+here have not reached its server yet, the question says how many will be lost.
+
+Adding an account, or changing its address, username or password, first asks the
+server whether they work. The form says what went wrong if they do not (wrong password,
+no calendars at that address, server unreachable) and offers "Save anyway", for a
+server that is down for now.
 
 An account is identified by its server address and username, so renaming it keeps the
 local copy; changing either starts a fresh one.
+
+### Calendars
+
+Settings, Calendars (or the plus beside "Calendars" in the sidebar) makes, renames and
+deletes calendars. A new calendar goes on this computer or on an account, and holds
+events and tasks, events only, or tasks only (a task list). One on an account is made on
+the server at once, with its colour, so the account's other apps get it too; if the
+server refuses, the form says why and nothing is made.
+
+A new name for an account's calendar goes up with the next sync, as a colour does, so it
+works offline. Deleting asks first and says how many events and tasks go with the
+calendar; an account's calendar is deleted on the server too, right away. Read-only
+calendars cannot be renamed or deleted. One calendar you can write to always stays.
+Calendar changes are not part of undo, and undo does not bring back events of a
+deleted calendar.
 
 Calendars can have any colour (Settings, Calendars). The six design colours adapt to the
 theme; any other colour gets an event fill mixed for the theme in use. An account
@@ -239,8 +260,9 @@ ICEDCAL_SNAPSHOT=/tmp/month.png ICEDCAL_SNAPSHOT_STEPS="m" cargo run -p icedcal-
 Steps are keys (`m`, `9`, `?`, `esc`, `del`, `right`, ...), `select` and `open` (an
 event in view; `open:Design` takes the first whose title starts with "Design"), `remind`
 (add a reminder in the editor), `tasks` (show the task list), `task:TEXT` and
-`done:TEXT` (open or tick off the first task starting with TEXT), `newtask`, `showdone`, `theme:N`, `settings:general|accounts|calendars|new`, `wait:MS` and
-`resize:WxH`; `ICEDCAL_SNAPSHOT_WAIT` delays the first step (say, for a first sync).
+`done:TEXT` (open or tick off the first task starting with TEXT), `newtask`, `showdone`, `theme:N`, `settings:general|accounts|calendars|new`,
+`newcal`, `renamecal` and `delcal` (the first calendar), `type:TEXT` (into the new
+calendar's name or the rename field; `_` for spaces), `wait:MS` and `resize:WxH`; `ICEDCAL_SNAPSHOT_WAIT` delays the first step (say, for a first sync).
 
 `scripts/test-radicale.sh` also runs the window's sync (`sync::live`) against Radicale:
 uploads, a server change, a conflict, a colour, a move off the account, and reopening;
@@ -251,14 +273,13 @@ their licences are in `crates/icedcal-app/assets/licenses`.
 
 ### Not done yet
 
-- Account calendars cannot be created, renamed or deleted from the window, and local
-  calendars cannot be added or renamed either; the core can do the server side.
+- A calendar's kind (events, tasks) is set when it is made; servers do not change it.
 - Only username and password logins (HTTP Basic). No OAuth, so Google Calendar is out.
 - Changes not yet uploaded are lost if their account is removed from `config.toml`.
 - Keyboard focus inside the grids: Tab does not walk through events, and arrow keys do not
   move the selection. Events are reached with the pointer or through search.
-- Tasks: subtasks (`RELATED-TO`), percent done, start dates in the editor, showing
-  tasks on the grids, and creating task lists. All of these are kept when read.
+- Tasks: subtasks (`RELATED-TO`), percent done, start dates in the editor, and showing
+  tasks on the grids. All of these are kept when read.
 - Dragging all-day events, and dragging in the month grid. Both open the editor on
   double-click instead.
 
