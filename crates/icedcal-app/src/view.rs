@@ -280,10 +280,18 @@ impl App {
             Message::MiniMonth,
         );
         let mut cals = Column::new().spacing(2).push(
-            container(styled("Calendars", ts::LABEL).color(c(p.text_muted))).padding(Padding {
-                bottom: 4.0,
-                ..Padding::ZERO
-            }),
+            row![
+                styled("Calendars", ts::LABEL).color(c(p.text_muted)),
+                space::horizontal(),
+                widgets::icon_button_sm(
+                    p,
+                    "plus",
+                    "New calendar",
+                    Some(Message::NewCalendar),
+                    false
+                ),
+            ]
+            .align_y(Alignment::Center),
         );
         // With accounts, calendars come in groups: this computer's, then each account's.
         let grouped = !self.accounts.is_empty();
@@ -787,7 +795,7 @@ impl App {
         let mut r = row![styled(message.to_string(), ts::BODY_STRONG)]
             .spacing(12)
             .align_y(Alignment::Center);
-        if self.can_undo() {
+        if self.can_undo() && self.toast.as_ref().is_some_and(|t| t.undo) {
             r = r.push(
                 button(
                     row![

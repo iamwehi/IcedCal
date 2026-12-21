@@ -7,7 +7,9 @@
 
 use std::collections::HashMap;
 
-use icedcal_core::caldav::{CalDavClient, CalendarPatch, Credentials, Error, SyncState};
+use icedcal_core::caldav::{
+    CalDavClient, CalendarPatch, Credentials, Error, NewCalendar, SyncState,
+};
 use icedcal_core::{CalendarObject, ItemKind};
 use url::Url;
 
@@ -22,8 +24,17 @@ pub struct Job {
     pub states: HashMap<String, CalState>,
     pub uploads: Vec<Upload>,
     pub deletes: Vec<Tombstone>,
-    /// (calendar id, address, colour) for colours picked here.
-    pub colors: Vec<(String, String, String)>,
+    /// Names and colours given here, for the server.
+    pub patches: Vec<Patch>,
+}
+
+/// A calendar's new name or colour, or both.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Patch {
+    pub calendar: String,
+    pub href: String,
+    pub name: Option<String>,
+    pub color: Option<String>,
 }
 
 pub struct Upload {
@@ -50,7 +61,8 @@ pub struct Report {
     pub calendars: Option<Vec<ServerCalendar>>,
     pub uploads: Vec<(String, u64, Uploaded)>,
     pub deleted: Vec<Tombstone>,
-    pub colors_sent: Vec<String>,
+    /// The patches the server has now (or that had no calendar left to go to).
+    pub patched: Vec<Patch>,
     pub pulled: Vec<Pulled>,
     /// Why the run stopped early. What it finished before is still in the report.
     pub error: Option<String>,
@@ -95,19 +107,18 @@ impl Job {
                 })
             })
             .collect();
-        let colors = store
+        let patches = store
             .calendars
             .iter()
-            .filter(|c| c.account.as_deref() == Some(account.as_str()) && c.color_unsent)
-            .filter_map(|c| match c.color {
-                crate::colors::Tint::Rgb(rgb) => {
-                    Some((c.id.clone(), c.href.clone()?, crate::colors::hex(rgb)))
-                }
-                named => Some((
-                    c.id.clone(),
-                    c.href.clone()?,
-                    crate::colors::hex(named.mark(crate::theme::ThemeId::Dark.palette())),
-                )),
+            .filter(|c| c.account.as_deref() == Some(account.as_str()))
+            .filter(|c| c.color_unsent || c.name_unsent)
+            .filter_map(|c| {
+                Some(Patch {
+                    calendar: c.id.clone(),
+                    href: c.href.clone()?,
+                    name: c.name_unsent.then(|| c.name.clone()),
+                    color: c.color_unsent.then(|| server_color(c.color)),
+                })
             })
             .collect();
         Job {
@@ -116,7 +127,7 @@ impl Job {
             states,
             uploads,
             deletes: store.tombstones(&account),
-            colors,
+            patches,
         }
     }
 }
@@ -172,15 +183,18 @@ async fn steps(job: Job, report: &mut Report) -> Result<(), Error> {
     let on_server = |href: &str| calendars.iter().any(|c| c.href.as_str() == href);
     let mut states = job.states;
 
-    for (id, href, color) in &job.colors {
-        if on_server(href) {
+    for p in job.patches {
+        if on_server(&p.href) {
             let patch = CalendarPatch {
-                color: Some(Some(color.clone())),
+                display_name: p.name.clone(),
+                color: p.color.clone().map(Some),
                 ..CalendarPatch::default()
             };
-            client.update_calendar(&Url::parse(href)?, &patch).await?;
+            client
+                .update_calendar(&Url::parse(&p.href)?, &patch)
+                .await?;
         }
-        report.colors_sent.push(id.clone());
+        report.patched.push(p);
     }
 
     // Deletes first: a move between calendars deletes here and creates there.
@@ -281,8 +295,8 @@ pub fn take(store: &mut Store, report: &Report) -> Taken {
     if let Some(listed) = &report.calendars {
         store.server_calendars(id, listed);
     }
-    for cal in &report.colors_sent {
-        store.color_sent(cal);
+    for p in &report.patched {
+        store.patch_sent(&p.calendar, p.name.as_deref(), p.color.is_some());
     }
     for t in &report.deleted {
         store.deleted_upstream(t);
@@ -316,6 +330,76 @@ pub fn take(store: &mut Store, report: &Report) -> Taken {
     }
     store.flush_book();
     taken
+}
+
+/// A calendar colour as the server keeps it. A theme colour goes as its dark-theme
+/// mark, as other apps cannot follow the theme.
+pub fn server_color(t: crate::colors::Tint) -> String {
+    match t {
+        crate::colors::Tint::Rgb(rgb) => crate::colors::hex(rgb),
+        named => crate::colors::hex(named.mark(crate::theme::ThemeId::Dark.palette())),
+    }
+}
+
+// -- calendars and accounts, one request at a time --------------------------------------
+//
+// Unlike edits to events, these do not wait for a sync: the answer is shown at once.
+
+#[allow(clippy::result_large_err)]
+fn client_for(def: &AccountDef) -> Result<CalDavClient, Error> {
+    CalDavClient::new(Credentials::Basic {
+        username: def.username.clone(),
+        password: def.password.clone(),
+    })
+}
+
+/// Whether an account's address and login work: the number of calendars found.
+pub async fn check(def: AccountDef) -> Result<usize, String> {
+    #[allow(clippy::result_large_err)]
+    async fn go(def: &AccountDef) -> Result<usize, Error> {
+        let client = client_for(def)?;
+        let account = client.discover(&Url::parse(def.url.trim())?).await?;
+        let mut n = 0;
+        for home in &account.calendar_homes {
+            n += client
+                .list_calendars(home)
+                .await?
+                .iter()
+                .filter(|c| c.supports(ItemKind::Event) || c.supports(ItemKind::Todo))
+                .count();
+        }
+        Ok(n)
+    }
+    go(&def).await.map_err(|e| describe(&e))
+}
+
+/// Make a calendar on an account's server: its address.
+pub async fn create_calendar(def: AccountDef, new: NewCalendar) -> Result<String, String> {
+    #[allow(clippy::result_large_err)]
+    async fn go(def: &AccountDef, new: &NewCalendar) -> Result<String, Error> {
+        let client = client_for(def)?;
+        let account = client.discover(&Url::parse(def.url.trim())?).await?;
+        let home = account
+            .calendar_homes
+            .first()
+            .ok_or_else(|| Error::NotCalDav(account.principal.clone()))?;
+        Ok(client.create_calendar(home, new).await?.to_string())
+    }
+    go(&def, &new).await.map_err(|e| describe(&e))
+}
+
+/// Delete a calendar on an account's server, with everything in it. One already gone
+/// counts as deleted.
+pub async fn delete_calendar(def: AccountDef, href: String) -> Result<(), String> {
+    #[allow(clippy::result_large_err)]
+    async fn go(def: &AccountDef, href: &str) -> Result<(), Error> {
+        let client = client_for(def)?;
+        match client.delete_calendar(&Url::parse(href)?).await {
+            Ok(()) | Err(Error::NotFound(_)) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+    go(&def, &href).await.map_err(|e| describe(&e))
 }
 
 /// Drop what is known of `href`, so the next listing fetches it.
@@ -489,6 +573,67 @@ mod live {
         if let Err(e) = outcome {
             std::panic::resume_unwind(e.into_panic());
         }
+    }
+
+    /// Calendars made, renamed and deleted from the window, and the login check.
+    #[tokio::test]
+    async fn manages_calendars_on_a_server() {
+        let Ok(url) = std::env::var("ICEDCAL_TEST_CALDAV_URL") else {
+            eprintln!("ICEDCAL_TEST_CALDAV_URL not set; skipping");
+            return;
+        };
+        let def = AccountDef {
+            name: "Test".into(),
+            url,
+            username: std::env::var("ICEDCAL_TEST_CALDAV_USER")
+                .unwrap_or_else(|_| "icedcal-manage".into()),
+            password: std::env::var("ICEDCAL_TEST_CALDAV_PASSWORD")
+                .unwrap_or_else(|_| "icedcal".into()),
+        };
+        let before = check(def.clone()).await.expect("the login works");
+        let bad = AccountDef {
+            url: "http://127.0.0.1:9/".into(),
+            ..def.clone()
+        };
+        assert_eq!(
+            check(bad).await,
+            Err("The server cannot be reached.".to_string())
+        );
+
+        let href = create_calendar(
+            def.clone(),
+            NewCalendar {
+                display_name: "Made here".into(),
+                color: Some(server_color(Tint::Named(CalColor::Blue))),
+                description: None,
+                components: vec![icedcal_core::ItemKind::Todo],
+            },
+        )
+        .await
+        .expect("the calendar is made");
+        assert_eq!(check(def.clone()).await, Ok(before + 1));
+
+        let mut store = Store::in_memory(Vec::new(), Vec::new());
+        round(&mut store, &def).await;
+        let cal = remote_calendar_id(&def.id(), &href);
+        let c = store.calendar(&cal).expect("listed").clone();
+        assert_eq!(
+            (c.name.as_str(), c.events, c.todos),
+            ("Made here", false, true)
+        );
+
+        store.rename_calendar(&cal, "Renamed");
+        round(&mut store, &def).await;
+        assert!(!store.calendar(&cal).unwrap().name_unsent);
+        let client = client_for(&def).unwrap();
+        let there = client.get_calendar(&Url::parse(&href).unwrap()).await;
+        assert_eq!(there.unwrap().name(), "Renamed");
+
+        delete_calendar(def.clone(), href.clone()).await.unwrap();
+        // Already gone counts as done.
+        delete_calendar(def.clone(), href).await.unwrap();
+        round(&mut store, &def).await;
+        assert!(store.calendar(&cal).is_none());
     }
 
     async fn task_scenario(def: AccountDef, client: CalDavClient, cal_url: Url) {

@@ -11,7 +11,9 @@
 //! whose title starts with TEXT (all-day ones too); `remind` adds a reminder in the
 //! editor; `tasks` shows the task list, `task:TEXT` opens the first task whose title
 //! starts with TEXT, `done:TEXT` ticks it off, `newtask` and `showdone` do what they say; `theme:N` picks the Nth theme; `settings:TAB` opens
-//! Settings at general, accounts or calendars; `resize:WxH` resizes the window.
+//! Settings at general, accounts or calendars; `newcal` opens the form for a new
+//! calendar, `renamecal` and `delcal` rename or ask to delete the first calendar, and
+//! `type:TEXT` types into the field in focus; `resize:WxH` resizes the window.
 //! `wait:N` holds the screenshot back N ms (say, for an upload).
 //! `ICEDCAL_SNAPSHOT_WAIT` (ms, default 1500) delays the steps, e.g. for a first sync.
 
@@ -136,6 +138,31 @@ pub fn run_steps(app: &mut App) -> Task<Message> {
                     }
                 }
                 continue;
+            }
+            "newcal" => Message::NewCalendar,
+            "renamecal" | "delcal" => {
+                use crate::settings_ui::{SetMsg, Tab};
+                let Some(id) = app.store.calendars.first().map(|c| c.id.clone()) else {
+                    continue;
+                };
+                if app.settings_ui.is_none() {
+                    tasks.push(app.update(Message::OpenSettings));
+                }
+                tasks.push(app.update(Message::Settings(SetMsg::Tab(Tab::Calendars))));
+                Message::Settings(if step == "renamecal" {
+                    SetMsg::Rename(id)
+                } else {
+                    SetMsg::AskDelete(Some(id))
+                })
+            }
+            s if s.starts_with("type:") => {
+                use crate::settings_ui::SetMsg;
+                let text = s[5..].replace('_', " ");
+                Message::Settings(if app.settings_ui.as_ref().is_some_and(|u| u.renaming()) {
+                    SetMsg::RenameText(text)
+                } else {
+                    SetMsg::CalName(text)
+                })
             }
             s if s.starts_with("theme:") => {
                 let i: usize = s[6..].parse().unwrap_or(0);
