@@ -289,8 +289,8 @@ Every push to `main` and every pull request runs `.github/workflows/ci.yml`:
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings   # Linux and macOS
-cargo test --workspace --locked                                  # Linux and macOS
+cargo clippy --workspace --all-targets --locked -- -D warnings   # Linux
+cargo test --workspace --locked                                  # Linux
 cargo deny check      # advisories, licences, bans, sources (deny.toml)
 cargo vet --locked    # supply-chain audits (supply-chain/)
 ```
