@@ -508,8 +508,11 @@ pub fn mini_month<'a, M: Clone + 'a>(
                         },
                         ..container::Style::default()
                     });
+                // The stack takes the size of its first layer, so that one spans the whole
+                // week: any narrower and the days after the band have no room.
                 stack![
-                    row![space().width(lead + a as f32 * cell_w), band_box],
+                    row![space().width(lead + a as f32 * cell_w), band_box]
+                        .width(lead + 7.0 * cell_w),
                     line
                 ]
                 .into()

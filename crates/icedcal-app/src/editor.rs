@@ -60,6 +60,10 @@ pub struct ReminderRow {
 /// Most reminders one event takes in the form.
 const MAX_REMINDERS: usize = 8;
 
+/// The longest event, in hours, that an end time before the start makes by moving to
+/// the next day: 22:00 to 01:00 runs overnight, 20:00 to 19:00 is a mistake.
+const MAX_OVERNIGHT: i64 = 12;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ends {
     Never,
@@ -83,6 +87,13 @@ pub struct Editor {
     custom: bool,
     from_text: String,
     to_text: String,
+    /// Typed in since the last commit. A field that was not follows the other one.
+    from_edited: bool,
+    to_edited: bool,
+    /// The last commit found a typed time it could not read.
+    unread: bool,
+    /// The end is on the next day because of its time, not because that day was picked.
+    overnight: bool,
     interval_text: String,
     count_text: String,
     open_date: Option<DateTarget>,
@@ -271,6 +282,12 @@ impl Editor {
             custom,
             from_text: String::new(),
             to_text: String::new(),
+            from_edited: false,
+            to_edited: false,
+            unread: false,
+            overnight: !all_day
+                && end.date() > start.date()
+                && end - start <= Duration::hours(MAX_OVERNIGHT),
             interval_text: String::new(),
             count_text: String::new(),
             open_date: None,
@@ -323,6 +340,12 @@ impl Editor {
         } else {
             self.end < self.start
         }
+    }
+
+    /// Whether to show the range as bad and hold Save back: not once a time was typed
+    /// since, as Save then reads it first.
+    fn shows_bad(&self) -> bool {
+        self.is_bad() && !self.from_edited && !self.to_edited
     }
 
     pub fn rule_changed(&self) -> bool {
@@ -429,8 +452,13 @@ impl Editor {
     }
 
     fn sync_texts(&mut self) {
-        self.from_text = fmt_minutes(minutes_of(self.start), self.h24);
-        self.to_text = fmt_minutes(minutes_of(self.end), self.h24);
+        // A time still marked as typed could not be read; it stays to be mended.
+        if !self.from_edited {
+            self.from_text = fmt_minutes(minutes_of(self.start), self.h24);
+        }
+        if !self.to_edited {
+            self.to_text = fmt_minutes(minutes_of(self.end), self.h24);
+        }
         if let RuleState::Rule(r) = &self.rule {
             self.interval_text = r.interval.to_string();
             self.count_text = r.count.unwrap_or(10).to_string();
@@ -454,36 +482,75 @@ impl Editor {
         }
     }
 
+    /// The start and end once the start's time is `m`. The event keeps its length,
+    /// unless it ends before it starts: then the end stays, so either time can mend it.
+    fn with_start_time(&self, m: i64) -> (NaiveDateTime, NaiveDateTime) {
+        let start = at_minutes(self.start.date(), m);
+        let end = if self.is_bad() {
+            self.end_for(start, minutes_of(self.end))
+        } else {
+            start + (self.end - self.start)
+        };
+        (start, end)
+    }
+
+    /// The end at `m` for an event from `start`: on the day it has, or overnight.
+    fn end_for(&self, start: NaiveDateTime, m: i64) -> NaiveDateTime {
+        let day = if self.overnight {
+            start.date()
+        } else {
+            self.end.date()
+        };
+        let end = at_minutes(day, m);
+        let next = end + Duration::days(1);
+        if day == start.date() && end < start && next - start <= Duration::hours(MAX_OVERNIGHT) {
+            next
+        } else {
+            end
+        }
+    }
+
     fn set_start_time(&mut self, m: i64) {
-        let len = self.end - self.start;
-        self.start = at_minutes(self.start.date(), m);
-        self.end = self.start + len;
+        let by_time = self.overnight || self.end.date() == self.start.date();
+        (self.start, self.end) = self.with_start_time(m);
+        self.overnight = by_time && self.end.date() > self.start.date();
     }
 
     fn set_end_time(&mut self, m: i64) {
-        let mut end = at_minutes(self.end.date(), m);
-        if end <= self.start && self.start.date() == self.end.date() {
-            end += Duration::days(1);
-        }
-        self.end = end;
+        let by_time = self.overnight || self.end.date() == self.start.date();
+        self.end = self.end_for(self.start, m);
+        self.overnight = by_time && self.end.date() > self.start.date();
     }
 
-    /// Turn typed times into values; unreadable text goes back to what it was.
+    /// Forget what was typed in the time fields, which are going away.
+    fn drop_typed_times(&mut self) {
+        self.from_edited = false;
+        self.to_edited = false;
+        self.unread = false;
+    }
+
+    /// Turn typed times into values. An unreadable time stays in its field, and the
+    /// form is not saved with it.
     fn commit_times(&mut self) {
         if !self.all_day {
-            if let Some(m) = parse_time(&self.from_text)
+            if self.from_edited
+                && let Some(m) = parse_time(&self.from_text)
                 && m != minutes_of(self.start)
             {
                 self.set_start_time(m);
             }
             if self.is_task() {
                 self.end = self.start;
-            } else if let Some(m) = parse_time(&self.to_text)
+            } else if self.to_edited
+                && let Some(m) = parse_time(&self.to_text)
                 && m != minutes_of(self.end)
             {
                 self.set_end_time(m);
             }
         }
+        self.from_edited &= parse_time(&self.from_text).is_none();
+        self.to_edited &= parse_time(&self.to_text).is_none();
+        self.unread = self.from_edited || self.to_edited;
         if let RuleState::Rule(r) = &mut self.rule {
             if let Ok(n) = self.interval_text.trim().parse::<u32>() {
                 r.interval = n.clamp(1, 99);
@@ -544,6 +611,7 @@ impl Editor {
                         self.end += shift;
                     }
                     Some(DateTarget::End) => {
+                        self.overnight = false;
                         self.end = if self.all_day {
                             start_of_day(add_days(d, 1))
                         } else {
@@ -561,8 +629,20 @@ impl Editor {
                 self.open_date = None;
                 self.sync_texts();
             }
-            EditorMsg::FromText(t) => self.from_text = t,
-            EditorMsg::ToText(t) => self.to_text = t,
+            EditorMsg::FromText(t) => {
+                // Show where the end goes, unless it was typed too.
+                if !self.to_edited
+                    && let Some(m) = parse_time(&t)
+                {
+                    self.to_text = fmt_minutes(minutes_of(self.with_start_time(m).1), self.h24);
+                }
+                self.from_text = t;
+                self.from_edited = true;
+            }
+            EditorMsg::ToText(t) => {
+                self.to_text = t;
+                self.to_edited = true;
+            }
             EditorMsg::CommitTimes => {}
             EditorMsg::AllDay(on) => {
                 if on {
@@ -584,6 +664,8 @@ impl Editor {
                     self.convert_reminders(on);
                 }
                 self.all_day = on;
+                self.overnight = false;
+                self.drop_typed_times();
                 self.sync_texts();
             }
             EditorMsg::Repeat(choice) => match choice.preset {
@@ -728,13 +810,15 @@ impl Editor {
                     self.rule = RuleState::None;
                     self.custom = false;
                     self.open_date = None;
+                    self.drop_typed_times();
+                    self.sync_texts();
                     self.reminders
                         .retain(|r| matches!(r.value, Reminder::Kept(_)));
                 }
             }
             EditorMsg::Priority(PriorityChoice(p)) => self.priority = p,
             EditorMsg::Save => {
-                return if self.is_bad() {
+                return if self.is_bad() || self.unread {
                     Outcome::None
                 } else {
                     Outcome::Save
@@ -830,7 +914,7 @@ impl Editor {
                 .style(style::text_input_style(p, invalid))
                 .into()
         };
-        let bad = self.is_bad();
+        let bad = self.shows_bad();
         let from_bad = parse_time(&self.from_text).is_none();
         let to_bad = parse_time(&self.to_text).is_none() || bad;
         let mut when = row![].spacing(8).align_y(Alignment::End);
@@ -902,14 +986,19 @@ impl Editor {
         if matches!(self.open_date, Some(DateTarget::Start | DateTarget::End)) {
             body = body.push(self.picker(p, today));
         }
-        if bad {
+        let problem = if self.unread && (from_bad || parse_time(&self.to_text).is_none()) {
+            Some(format!(
+                "That is not a time. Type it like {}.",
+                fmt_minutes(14 * 60 + 15, self.h24)
+            ))
+        } else {
+            bad.then(|| "The event ends before it starts.".to_string())
+        };
+        if let Some(problem) = problem {
             body = body.push(
                 row![
                     icon("info", 14.0, c(p.text)),
-                    styled(
-                        "The event ends before it starts.",
-                        weighted(ts::CAPTION, 600)
-                    )
+                    styled(problem, weighted(ts::CAPTION, 600))
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
@@ -1458,5 +1547,131 @@ pub fn edge_of(kind: ItemKind) -> Related {
     match kind {
         ItemKind::Event => Related::Start,
         ItemKind::Todo => Related::End,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(s: &str) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()
+    }
+
+    fn event(start: &str, end: &str) -> Editor {
+        Editor::new(
+            None,
+            "123".into(),
+            at(start),
+            at(end),
+            false,
+            RuleState::None,
+            "personal".into(),
+            String::new(),
+            "",
+            true,
+            ReminderSetup {
+                alarms: Vec::new(),
+                defaults: Defaults::default(),
+                tz: chrono_tz::UTC,
+            },
+            None,
+        )
+    }
+
+    fn from(e: &mut Editor, t: &str) {
+        e.update(EditorMsg::FromText(t.into()));
+    }
+
+    fn to(e: &mut Editor, t: &str) {
+        e.update(EditorMsg::ToText(t.into()));
+    }
+
+    fn saves(e: &mut Editor) -> bool {
+        matches!(e.update(EditorMsg::Save), Outcome::Save)
+    }
+
+    #[test]
+    fn a_new_start_keeps_the_length() {
+        let mut e = event("2026-12-26 18:00", "2026-12-26 19:00");
+        from(&mut e, "2000");
+        assert_eq!(e.to_text, "21:00");
+        assert!(saves(&mut e));
+        assert_eq!(e.start, at("2026-12-26 20:00"));
+        assert_eq!(e.end, at("2026-12-26 21:00"));
+    }
+
+    #[test]
+    fn a_typed_end_wins_over_the_length() {
+        let mut e = event("2026-12-27 06:00", "2026-12-27 12:15");
+        to(&mut e, "14:15");
+        from(&mut e, "1233");
+        assert_eq!(e.to_text, "14:15");
+        assert!(saves(&mut e));
+        assert_eq!(e.start, at("2026-12-27 12:33"));
+        assert_eq!(e.end, at("2026-12-27 14:15"));
+    }
+
+    #[test]
+    fn an_end_before_the_start_is_not_saved() {
+        let mut e = event("2026-12-26 18:00", "2026-12-26 19:00");
+        from(&mut e, "20:00");
+        to(&mut e, "19:00");
+        assert!(!saves(&mut e));
+        assert!(e.shows_bad());
+        // Mending the start keeps the end that was typed.
+        from(&mut e, "18:30");
+        assert!(!e.shows_bad());
+        assert_eq!(e.to_text, "19:00");
+        assert!(saves(&mut e));
+        assert_eq!(e.start, at("2026-12-26 18:30"));
+        assert_eq!(e.end, at("2026-12-26 19:00"));
+    }
+
+    #[test]
+    fn a_short_event_may_run_overnight() {
+        let mut e = event("2026-12-26 22:00", "2026-12-26 23:00");
+        to(&mut e, "1:00");
+        assert!(saves(&mut e));
+        assert_eq!(e.end, at("2026-12-27 01:00"));
+        // And comes back to its day.
+        to(&mut e, "23:30");
+        assert!(saves(&mut e));
+        assert_eq!(e.end, at("2026-12-26 23:30"));
+    }
+
+    #[test]
+    fn an_unreadable_time_is_not_saved() {
+        for text in ["14:1", "14;15", ""] {
+            let mut e = event("2026-12-27 06:00", "2026-12-27 12:15");
+            from(&mut e, "1233");
+            to(&mut e, text);
+            // Ctrl Enter in the field commits before it saves.
+            e.update(EditorMsg::CommitTimes);
+            assert!(!saves(&mut e), "{text:?}");
+            assert_eq!(e.to_text, text);
+            to(&mut e, "14:15");
+            assert!(saves(&mut e));
+            assert_eq!(e.start, at("2026-12-27 12:33"));
+            assert_eq!(e.end, at("2026-12-27 14:15"));
+        }
+    }
+
+    #[test]
+    fn all_day_forgets_an_unreadable_time() {
+        let mut e = event("2026-12-27 06:00", "2026-12-27 12:15");
+        to(&mut e, "nonsense");
+        e.update(EditorMsg::AllDay(true));
+        assert!(saves(&mut e));
+    }
+
+    #[test]
+    fn a_picked_end_day_stays() {
+        let mut e = event("2026-12-26 20:00", "2026-12-26 21:00");
+        e.update(EditorMsg::ToggleDate(DateTarget::End));
+        e.update(EditorMsg::PickDate(at("2026-12-27 00:00").date()));
+        to(&mut e, "19:00");
+        assert!(saves(&mut e));
+        assert_eq!(e.end, at("2026-12-27 19:00"));
     }
 }
