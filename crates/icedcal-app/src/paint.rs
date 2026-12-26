@@ -13,7 +13,7 @@ use iced::{Color, Pixels, Point, Rectangle, Shadow, Size};
 
 use crate::colors::Tint;
 use crate::style::{c, font_of, icon_handle};
-use crate::theme::{Palette, TextStyle, text as ts};
+use crate::theme::{Palette, TextStyle, size, text as ts};
 
 // -- text -------------------------------------------------------------------------------
 
@@ -299,6 +299,25 @@ pub fn circle(frame: &mut Frame, center: Point, r: f32, color: Color) {
 
 // -- events -----------------------------------------------------------------------------
 
+const ONE_LINE_H: f32 = 14.0;
+const EVENT_TEXT_MIN: f32 = 8.0;
+
+/// `(top padding, scale, line height)` for the text of a one-line block `h` high, or
+/// `None` when even the minimum readable font would not fit.
+fn one_line_metrics(h: f32, continues_before: bool) -> Option<(f32, f32, f32)> {
+    let top = if continues_before {
+        0.0
+    } else if h < size::EVENT_MIN_H {
+        1.0
+    } else {
+        2.0
+    };
+    let avail = (h - top).max(0.0);
+    let scale = (avail / ONE_LINE_H).min(1.0);
+    let size = 12.0 * scale;
+    (size >= EVENT_TEXT_MIN).then_some((top, scale, ONE_LINE_H * scale))
+}
+
 /// What an event block or chip shows, independent of where it is.
 pub struct EventLook<'a> {
     pub title: &'a str,
@@ -340,10 +359,17 @@ pub fn event_block(frame: &mut Frame, p: &Palette, r: Rectangle, ev: &EventLook)
     let (w, h) = (r.width, r.height);
     let one_line = h < 32.0;
     if !ev.continues_before {
+        let mark_h = if one_line && h < size::EVENT_MIN_H {
+            1.0
+        } else if one_line {
+            2.0
+        } else {
+            3.0
+        };
         clip(frame, r, |f| {
             rrect(
                 f,
-                Rectangle::new(r.position(), Size::new(w, if one_line { 2.0 } else { 3.0 })),
+                Rectangle::new(r.position(), Size::new(w, mark_h)),
                 Radius {
                     top_left: rad,
                     top_right: rad,
@@ -354,7 +380,7 @@ pub fn event_block(frame: &mut Frame, p: &Palette, r: Rectangle, ev: &EventLook)
             );
         });
     }
-    if w < 36.0 || h < 14.0 {
+    if w < 36.0 || h < 1.0 {
         return;
     }
     let text_c = c(p.text);
@@ -370,13 +396,20 @@ pub fn event_block(frame: &mut Frame, p: &Palette, r: Rectangle, ev: &EventLook)
 
     clip(frame, r, |f| {
         if one_line {
+            // A block keeps its real height however short the event is, so shrink the
+            // line of text to fit instead of overflowing into the event below. Below
+            // the minimum readable size the text is omitted.
+            let Some((top, scale, line_h)) = one_line_metrics(h, ev.continues_before) else {
+                return;
+            };
             let st = TextStyle {
-                size: 12.0,
-                line_height: 14.0,
+                size: 12.0 * scale,
+                line_height: line_h,
                 ..ts::EVENT_TITLE
             };
             let tst = TextStyle {
-                line_height: 14.0,
+                size: ts::TIME.size * scale,
+                line_height: line_h,
                 ..ts::TIME
             };
             let title_w = text_width(name, st);
@@ -387,8 +420,7 @@ pub fn event_block(frame: &mut Frame, p: &Palette, r: Rectangle, ev: &EventLook)
                 text_width(ev.time, tst)
             };
             let range = !ev.time.is_empty() && !narrow && inner_w >= title_w + 6.0 + time_w + rec;
-            let top = if ev.continues_before { 0.0 } else { 2.0 };
-            let y = r.y + top + ((h - top) - 14.0) / 2.0;
+            let y = r.y + top + ((h - top - line_h) / 2.0);
             let shown = fit(name, st, inner_w, !narrow);
             text(f, shown, Point::new(x, y), st, text_c);
             if range {
@@ -545,4 +577,25 @@ pub fn veil(frame: &mut Frame, r: Rectangle, ground: Color) {
         crate::theme::radius::SM,
         Color { a: 0.65, ..ground },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::one_line_metrics;
+
+    #[test]
+    fn one_line_text_scales_and_hides_below_minimum() {
+        let (top, scale, line_h) = one_line_metrics(16.0, false).unwrap();
+        assert_eq!(top, 2.0);
+        assert!((scale - 1.0).abs() < 1e-6);
+        assert_eq!(line_h, 14.0);
+
+        assert!(one_line_metrics(10.0, false).is_none());
+        assert!(one_line_metrics(9.5, true).is_some());
+        assert!(one_line_metrics(10.5, false).is_some());
+
+        let (top, scale, line_h) = one_line_metrics(11.5, false).unwrap();
+        assert!(12.0 * scale >= 8.0);
+        assert!(top + line_h <= 11.5 + 1e-4);
+    }
 }

@@ -108,6 +108,9 @@ struct Seg {
     before: bool,
     after: bool,
     place: Place,
+    /// Minute this block must stop growing at: the start of the next event that
+    /// shares its horizontal space, or the end of the day.
+    grow_limit: f32,
 }
 
 pub struct TimeGrid<'a> {
@@ -227,11 +230,13 @@ impl<'a> TimeGrid<'a> {
         for (b, l) in bars.iter_mut().zip(lanes_of) {
             b.lane = l;
         }
-        let min_len = 16.0 / hour_h * 60.0;
+        // Short events are laid out at their real spans rather than padded to a
+        // minimum height: padding them here would make a short event look like it
+        // overlaps the next one, pushing the next into a new side-by-side column.
         let mut segs = Vec::new();
         for (col, list) in per_day.into_iter().enumerate() {
             let spans: Vec<Span> = list.iter().map(|&(_, s, e, _, _)| Span { s, e }).collect();
-            let places = layout_column(&spans, min_len);
+            let places = layout_column(&spans, 0.0);
             for ((idx, s, e, before, after), place) in list.into_iter().zip(places) {
                 segs.push(Seg {
                     idx,
@@ -241,8 +246,32 @@ impl<'a> TimeGrid<'a> {
                     before,
                     after,
                     place,
+                    grow_limit: 1440.0,
                 });
             }
+        }
+        // A short block can grow into free space below, but may not reach the next
+        // event in the same day and horizontal column.
+        let limits: Vec<f32> = (0..segs.len())
+            .map(|i| {
+                let me = &segs[i];
+                let mut limit = 1440.0_f32;
+                for (j, other) in segs.iter().enumerate() {
+                    if i == j || other.col != me.col || other.s < me.e - 0.001 {
+                        continue;
+                    }
+                    let eps = 0.0001;
+                    let overlap = me.place.left < other.place.left + other.place.width - eps
+                        && other.place.left < me.place.left + me.place.width - eps;
+                    if overlap {
+                        limit = limit.min(other.s);
+                    }
+                }
+                limit.max(me.e)
+            })
+            .collect();
+        for (s, limit) in segs.iter_mut().zip(limits) {
+            s.grow_limit = limit;
         }
         TimeGrid {
             days,
@@ -283,7 +312,9 @@ impl<'a> TimeGrid<'a> {
     fn seg_rect(&self, g: &Geo, s: &Seg) -> Rectangle {
         let inner = g.col_w - 1.0 - COL_PAD;
         let top = g.y_of(s.s);
-        let h = ((s.e - s.s) / 60.0 * g.hour_h - 1.0).max(size::EVENT_MIN_H);
+        let natural = ((s.e - s.s) / 60.0 * g.hour_h - 1.0).max(0.0);
+        let room = ((s.grow_limit - s.s) / 60.0 * g.hour_h).max(0.0);
+        let h = natural.max(room.min(size::EVENT_MIN_H)).max(1.0);
         Rectangle::new(
             Point::new(g.col_x(s.col) + 1.0 + inner * s.place.left, top),
             Size::new((inner * s.place.width - 2.0).max(1.0), h),
@@ -1380,5 +1411,107 @@ impl Program<GridMsg> for Top<'_> {
             }
             _ => mouse::Interaction::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::colors::Tint;
+    use crate::theme::{CalColor, ThemeId};
+    use chrono::{NaiveDate, NaiveTime};
+
+    fn event(id: &str, day: NaiveDate, from: (u32, u32), to: (u32, u32)) -> Instance {
+        let at = |(h, m)| NaiveDateTime::new(day, NaiveTime::from_hms_opt(h, m, 0).unwrap());
+        Instance {
+            id: InstanceId {
+                entry: id.to_string(),
+                rid: None,
+            },
+            rid: None,
+            calendar: "personal".to_string(),
+            color: Tint::Named(CalColor::Green),
+            title: id.to_string(),
+            location: String::new(),
+            description: String::new(),
+            start: at(from),
+            end: at(to),
+            all_day: false,
+            recurring: false,
+            changed: false,
+            rule_text: None,
+            alarms: Vec::new(),
+            task: None,
+        }
+    }
+
+    fn rect(grid: &TimeGrid, inst: &Instance) -> Rectangle {
+        grid.rect_of(Size::new(800.0, 800.0), &inst.id).unwrap()
+    }
+
+    fn grid<'a>(days: &'a [NaiveDate], instances: &'a [Instance], hour_h: f32) -> TimeGrid<'a> {
+        TimeGrid::new(
+            days,
+            instances,
+            hour_h,
+            0.0,
+            NaiveDateTime::new(days[0], NaiveTime::MIN),
+            true,
+            0,
+            None,
+            None,
+            ThemeId::Dark.palette(),
+            0,
+        )
+    }
+
+    #[test]
+    fn short_event_does_not_push_next_into_another_column() {
+        let day = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        let days = [day];
+        let instances = [
+            event("short", day, (7, 0), (7, 14)),
+            event("next", day, (7, 15), (8, 0)),
+        ];
+        let grid = grid(&days, &instances, size::HOUR_H_DEFAULT);
+        let short = rect(&grid, &instances[0]);
+        let next = rect(&grid, &instances[1]);
+        assert_eq!(short.x, next.x);
+        assert_eq!(short.width, next.width);
+        assert!(short.y + short.height <= next.y);
+    }
+
+    #[test]
+    fn short_event_stays_readable_at_ninety_percent_zoom() {
+        let day = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        let days = [day];
+        let instances = [
+            event("short", day, (7, 0), (7, 14)),
+            event("next", day, (7, 15), (8, 0)),
+        ];
+        let grid = grid(&days, &instances, 44.0);
+        let short = rect(&grid, &instances[0]);
+        let next = rect(&grid, &instances[1]);
+        assert!((short.height - 11.0).abs() < 1e-4);
+        assert!(short.y + short.height <= next.y);
+    }
+
+    #[test]
+    fn short_event_grows_only_into_free_space_below() {
+        let day = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        let days = [day];
+        let alone = [event("alone", day, (7, 0), (7, 5))];
+        let grid_alone = grid(&days, &alone, size::HOUR_H_DEFAULT);
+        assert_eq!(rect(&grid_alone, &alone[0]).height, size::EVENT_MIN_H);
+
+        let pair = [
+            event("short", day, (7, 0), (7, 5)),
+            event("next", day, (7, 6), (8, 0)),
+        ];
+        let grid_pair = grid(&days, &pair, size::HOUR_H_DEFAULT);
+        let short = rect(&grid_pair, &pair[0]);
+        let next = rect(&grid_pair, &pair[1]);
+        assert!(short.height < size::EVENT_MIN_H);
+        assert!(short.y + short.height <= next.y);
     }
 }
