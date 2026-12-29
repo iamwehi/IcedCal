@@ -9,6 +9,14 @@ cargo run -p icedcal-app --release            # your calendars
 cargo run -p icedcal-app --release -- --demo  # a sample week in memory; nothing is saved
 ```
 
+On NixOS, enter the development shell first so the libraries iced loads at run time
+are on the library path:
+
+```sh
+nix develop
+cargo run -p icedcal-app --release -- --demo
+```
+
 ## `crates/icedcal-core`
 
 | Module | What it does |
