@@ -12,6 +12,7 @@ use iced::widget::canvas::{Frame, Path, Stroke, Text};
 use iced::{Color, Pixels, Point, Rectangle, Shadow, Size};
 
 use crate::colors::Tint;
+use crate::store::Instance;
 use crate::style::{c, font_of, icon_handle};
 use crate::theme::{Palette, TextStyle, size, text as ts};
 
@@ -565,6 +566,61 @@ pub fn event_chip(
                 12.0,
                 text_c,
             );
+        }
+    });
+}
+
+/// Width of a task row's left end that takes a press as ticking the task.
+pub const TICK_W: f32 = 22.0;
+
+/// A task on a grid: a round box to tick, then the title, crossed out once done.
+/// `time` is empty for a task due on a date.
+pub fn task_row(frame: &mut Frame, p: &Palette, r: Rectangle, task: &Instance, time: &str) {
+    let done = task.task.as_ref().is_some_and(|t| t.is_done());
+    let mark = crate::style::cal_mark(p, task.color);
+    let color = c(if done { p.text_muted } else { p.text });
+    let mid = r.y + r.height / 2.0;
+    let tick = Rectangle::new(Point::new(r.x + 4.0, mid - 7.0), Size::new(14.0, 14.0));
+    if done {
+        rrect(frame, tick, 7.0, mark);
+    } else {
+        rrect_inset(frame, tick, 7.0, mark, 1.5);
+    }
+    clip(frame, r, |f| {
+        if done {
+            icon(
+                f,
+                "check",
+                Point::new(tick.x + 2.0, tick.y + 2.0),
+                10.0,
+                c(p.surface),
+            );
+        }
+        let mut x = r.x + TICK_W;
+        let right = r.x + r.width - 4.0;
+        let time_w = text_width(time, ts::TIME) + 6.0;
+        // The title matters more than the time where there is little room.
+        if !time.is_empty() && right - x - time_w >= 48.0 {
+            text(f, time, Point::new(x, mid - 8.0), ts::TIME, color);
+            x += time_w;
+        }
+        let name = if task.title.trim().is_empty() {
+            "No title"
+        } else {
+            &task.title
+        };
+        let st = TextStyle {
+            size: 13.0,
+            line_height: 16.0,
+            weight: if done { 400 } else { 600 },
+            mono: false,
+            letter_spacing_em: 0.0,
+        };
+        let shown = fit(name, st, right - x, true);
+        let w = text_width(&shown, st);
+        text(f, shown, Point::new(x, mid - 8.0), st, color);
+        if done && w > 0.0 {
+            hline(f, x, x + w, mid + 1.0, color);
         }
     });
 }

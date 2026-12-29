@@ -1,5 +1,5 @@
-//! The month grid: whole weeks as rows, seven days across. All-day and day-spanning
-//! events are bars; timed events are one-line entries. What does not fit collapses
+//! The month grid: whole weeks as rows, seven days across. Tasks come first, then all-day and
+//! day-spanning events as bars; timed events are one-line entries. What does not fit collapses
 //! into "+n more", which opens that day.
 
 use std::cell::Cell;
@@ -27,7 +27,9 @@ const CELL_HEAD: f32 = 30.0;
 const LANE: f32 = 22.0;
 
 struct Item {
+    /// Into the tasks if `task`, else into the events.
     idx: usize,
+    task: bool,
     bar: bool,
     c0: usize,
     c1: usize,
@@ -45,6 +47,7 @@ struct Row {
 pub struct MonthGrid<'a> {
     pub month: NaiveDate,
     pub instances: &'a [Instance],
+    pub tasks: &'a [Instance],
     pub now: NaiveDateTime,
     pub h24: bool,
     pub week_start: usize,
@@ -75,6 +78,9 @@ impl Geo {
 enum Target {
     Nothing,
     Chip(InstanceId),
+    /// A task's box, and the rest of its row.
+    Tick(InstanceId),
+    Task(InstanceId),
     Number(NaiveDate),
     More(NaiveDate),
     Cell(NaiveDate),
@@ -89,6 +95,14 @@ pub struct MonthState {
 }
 
 impl<'a> MonthGrid<'a> {
+    fn inst(&self, it: &Item) -> &'a Instance {
+        if it.task {
+            &self.tasks[it.idx]
+        } else {
+            &self.instances[it.idx]
+        }
+    }
+
     pub fn grid_start(&self) -> NaiveDate {
         start_of_week(first_of_month(self.month), self.week_start)
     }
@@ -127,6 +141,7 @@ impl<'a> MonthGrid<'a> {
                     let bar = inst.all_day || inst.start.date() != last;
                     items.push(Item {
                         idx,
+                        task: false,
                         bar,
                         c0: day_diff(w0, inst.start.date()).clamp(0, 6) as usize,
                         c1: day_diff(w0, last).clamp(0, 6) as usize,
@@ -146,6 +161,22 @@ impl<'a> MonthGrid<'a> {
                                 .cmp(&self.instances[b.idx].start),
                         )
                 });
+                // Tasks are packed first, so they take the top of their day.
+                let tasks = (0..7).flat_map(|col| {
+                    crate::tasks::on_day(self.tasks, add_days(w0, col as i64))
+                        .into_iter()
+                        .map(move |idx| Item {
+                            idx,
+                            task: true,
+                            bar: false,
+                            c0: col,
+                            c1: col,
+                            lane: 0,
+                            before: false,
+                            after: false,
+                        })
+                });
+                items.splice(0..0, tasks);
                 let (lanes, _) =
                     pack_lanes(&items.iter().map(|i| (i.c0, i.c1)).collect::<Vec<_>>());
                 let mut over = [false; 7];
@@ -316,13 +347,17 @@ impl<'a> MonthGrid<'a> {
                 c(p.line),
             );
             for it in &row.shown {
-                let inst = &self.instances[it.idx];
+                let inst = self.inst(it);
                 let rect = self.chip_rect(&g, r, it);
                 let time = if inst.all_day {
                     String::new()
                 } else {
                     fmt_time(inst.start, self.h24)
                 };
+                if it.task {
+                    paint::task_row(f, p, rect, inst, &time);
+                    continue;
+                }
                 let look = EventLook {
                     title: &inst.title,
                     time: &time,
@@ -351,8 +386,14 @@ impl<'a> MonthGrid<'a> {
         let col = ((pt.x / g.col_w) as usize).min(6);
         let row = &rows[r];
         for it in row.shown.iter().rev() {
-            if self.chip_rect(g, r, it).contains(pt) {
-                return Target::Chip(self.instances[it.idx].id.clone());
+            let rect = self.chip_rect(g, r, it);
+            if rect.contains(pt) {
+                let id = self.inst(it).id.clone();
+                return match it.task {
+                    false => Target::Chip(id),
+                    true if pt.x < rect.x + paint::TICK_W => Target::Tick(id),
+                    true => Target::Task(id),
+                };
             }
         }
         let d = add_days(row.w0, col as i64);
@@ -412,7 +453,7 @@ impl Program<GridMsg> for MonthGrid<'_> {
                         let rect = rows.iter().enumerate().find_map(|(r, row)| {
                             row.shown
                                 .iter()
-                                .find(|it| self.instances[it.idx].id == id)
+                                .find(|it| self.inst(it).id == id)
                                 .map(|it| self.chip_rect(&g, r, it))
                         });
                         let rect = rect.map(|r| {
@@ -420,6 +461,12 @@ impl Program<GridMsg> for MonthGrid<'_> {
                         });
                         GridMsg::Select(Some(id), rect)
                     }
+                    (Target::Tick(id), _) => {
+                        let task = self.tasks.iter().find(|t| t.id == id)?;
+                        let done = task.task.as_ref().is_some_and(|t| t.is_done());
+                        GridMsg::TaskDone(id, !done)
+                    }
+                    (Target::Task(id), _) => GridMsg::OpenTask(id),
                     (Target::Number(d) | Target::More(d), _) => GridMsg::DayClick(d),
                     (Target::Cell(d), true) => GridMsg::Create {
                         start: start_of_day(d),
@@ -455,20 +502,16 @@ impl Program<GridMsg> for MonthGrid<'_> {
         let mut over = Frame::new(renderer, bounds.size());
         let p = self.palette;
         match &state.hover {
-            Some(Target::Chip(id)) => {
+            Some(Target::Chip(id) | Target::Tick(id) | Target::Task(id)) => {
                 for (r, row) in rows.iter().enumerate() {
-                    for it in row
-                        .shown
-                        .iter()
-                        .filter(|it| self.instances[it.idx].id == *id)
-                    {
+                    for it in row.shown.iter().filter(|it| self.inst(it).id == *id) {
                         let rect = self.chip_rect(&g, r, it);
                         if it.bar {
                             paint::rrect_inset(
                                 &mut over,
                                 rect,
                                 radius::SM,
-                                c(self.instances[it.idx].color.mark(p)),
+                                c(self.inst(it).color.mark(p)),
                                 1.0,
                             );
                         } else {
@@ -534,10 +577,10 @@ impl Program<GridMsg> for MonthGrid<'_> {
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
         match (&state.hover, cursor.position_in(bounds)) {
-            (Some(Target::Chip(_) | Target::Number(_) | Target::More(_)), Some(_)) => {
-                mouse::Interaction::Pointer
+            (None | Some(Target::Nothing | Target::Cell(_)), _) | (_, None) => {
+                mouse::Interaction::default()
             }
-            _ => mouse::Interaction::default(),
+            _ => mouse::Interaction::Pointer,
         }
     }
 }
