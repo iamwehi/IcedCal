@@ -19,25 +19,13 @@
         default = icedcal;
       });
 
-<<<<<<< Updated upstream
       # winit and wgpu dlopen the windowing and GPU libraries at run time. The
       # packaged app gets them through a wrapper script; a plain `cargo run` on
       # NixOS needs this shell so the libraries are on LD_LIBRARY_PATH.
-=======
->>>>>>> Stashed changes
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell (
           {
             packages = with pkgs; [
-<<<<<<< Updated upstream
-              aws-lc
-              cargo
-              clippy
-              pkg-config
-              rustc
-              rustfmt
-            ];
-=======
               cargo
               rustc
               clippy
@@ -49,8 +37,8 @@
             buildInputs = with pkgs; [
               aws-lc
             ];
+            # As in the package: link nixpkgs' aws-lc instead of building a copy.
             AWS_LC_SYS_USE_SYSTEM = "1";
->>>>>>> Stashed changes
           }
           // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (with pkgs; [
