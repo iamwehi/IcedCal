@@ -235,7 +235,13 @@ shows the latest occurrence that has come round if it is still open, else the ne
 older ones left undone are passed over rather than piling up. Edits to a repeating task
 ask "which ones?", like events.
 
-Tasks stay off the grids. Servers that keep tasks in calendars of their own (task
+On the grids a task sits at the top of the day it is due (or starts, if it has no due
+date), above the all-day events. The circle ticks it off, which crosses it out in place;
+the title opens it in the editor. A repeating task shows the same occurrences as the
+list: the one to do now and those already ticked off. In the time grid a day with more
+than six tasks ends in "+n more", which opens the list.
+
+Servers that keep tasks in calendars of their own (task
 lists) sync too: such a list shows in the sidebar like any calendar, and the event editor
 does not offer it, nor the task editor a calendar that takes only events.
 
@@ -286,7 +292,7 @@ their licences are in `crates/icedcal-app/assets/licenses`.
 - Changes not yet uploaded are lost if their account is removed from `config.toml`.
 - Keyboard focus inside the grids: Tab does not walk through events, and arrow keys do not
   move the selection. Events are reached with the pointer or through search.
-- Tasks: subtasks (`RELATED-TO`), percent done, start dates in the editor, and showing
+- Tasks: subtasks (`RELATED-TO`), percent done, start dates in the editor, and dragging
   tasks on the grids. All of these are kept when read.
 - Dragging all-day events, and dragging in the month grid. Both open the editor on
   double-click instead.

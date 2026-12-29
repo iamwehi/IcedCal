@@ -33,7 +33,11 @@ const DRAG_START: f32 = 4.0;
 const DOUBLE_MS: u64 = 350;
 const DOUBLE_PX: f32 = 6.0;
 
-/// Height of the fixed part: day headers, the all-day strip and its 1px rule.
+/// Most task rows a day takes above its all-day events; the rest go into "+n more".
+const TASK_ROWS: usize = 6;
+
+/// Height of the fixed part: day headers, the strip of tasks and all-day events, and
+/// its 1px rule.
 pub fn header_height(lanes: usize) -> f32 {
     DAY_HEAD + lanes.max(1) as f32 * LANE + 6.0 + 1.0
 }
@@ -80,6 +84,11 @@ pub enum GridMsg {
         frac: f32,
     },
     DayClick(NaiveDate),
+    /// Tick a task off, or open it again.
+    TaskDone(InstanceId, bool),
+    OpenTask(InstanceId),
+    /// "+n more" under a day's tasks.
+    MoreTasks,
 }
 
 /// The editor's unsaved new event, drawn behind the dialog.
@@ -100,6 +109,13 @@ struct Bar {
     after: bool,
 }
 
+/// One task in the strip, above every all-day event.
+struct TaskRow {
+    idx: usize,
+    col: usize,
+    row: usize,
+}
+
 struct Seg {
     idx: usize,
     col: usize,
@@ -116,6 +132,7 @@ struct Seg {
 pub struct TimeGrid<'a> {
     pub days: &'a [NaiveDate],
     pub instances: &'a [Instance],
+    pub tasks: &'a [Instance],
     pub hour_h: f32,
     pub scroll: f32,
     pub now: NaiveDateTime,
@@ -126,7 +143,13 @@ pub struct TimeGrid<'a> {
     pub palette: &'static Palette,
     /// Changes whenever anything the cached layer shows may have changed.
     pub rev: u64,
+    task_rows: Vec<TaskRow>,
+    /// Per day, how many tasks did not fit.
+    more_tasks: Vec<usize>,
+    /// Rows the tasks take up, "+n more" included; the all-day lanes start below.
+    task_lanes: usize,
     bars: Vec<Bar>,
+    /// Rows in the whole strip.
     lanes: usize,
     segs: Vec<Seg>,
 }
@@ -172,6 +195,7 @@ impl<'a> TimeGrid<'a> {
     pub fn new(
         days: &'a [NaiveDate],
         instances: &'a [Instance],
+        tasks: &'a [Instance],
         hour_h: f32,
         scroll: f32,
         now: NaiveDateTime,
@@ -185,6 +209,30 @@ impl<'a> TimeGrid<'a> {
         let n = days.len();
         let first = start_of_day(days[0]);
         let end = start_of_day(add_days(days[n - 1], 1));
+        let mut task_rows = Vec::new();
+        let mut more_tasks = vec![0; n];
+        let mut task_lanes = 0;
+        for (col, d) in days.iter().enumerate() {
+            let mut list = crate::tasks::on_day(tasks, *d);
+            task_lanes = task_lanes.max(list.len().min(TASK_ROWS));
+            if list.len() > TASK_ROWS {
+                // Leave out finished tasks first, then the last ones.
+                let shown = TASK_ROWS - 1;
+                more_tasks[col] = list.len() - shown;
+                let is_done = |i: usize| tasks[i].task.as_ref().is_some_and(|t| t.is_done());
+                let open = list.iter().filter(|&&i| !is_done(i)).count().min(shown);
+                let (mut open, mut done) = (open, shown - open);
+                list.retain(|&i| {
+                    let left = if is_done(i) { &mut done } else { &mut open };
+                    let keep = *left > 0;
+                    *left -= usize::from(keep);
+                    keep
+                });
+            }
+            for (row, idx) in list.into_iter().enumerate() {
+                task_rows.push(TaskRow { idx, col, row });
+            }
+        }
         let mut bars = Vec::new();
         // Per day: (instance, start minute, end minute, began earlier, ends later).
         type DayPiece = (usize, f32, f32, bool, bool);
@@ -276,6 +324,7 @@ impl<'a> TimeGrid<'a> {
         TimeGrid {
             days,
             instances,
+            tasks,
             hour_h,
             scroll,
             now,
@@ -285,13 +334,16 @@ impl<'a> TimeGrid<'a> {
             draft,
             palette,
             rev,
+            task_rows,
+            more_tasks,
+            task_lanes,
             bars,
-            lanes: lanes.max(1),
+            lanes: task_lanes + lanes.max(1),
             segs,
         }
     }
 
-    /// Lanes in the all-day strip.
+    /// Rows in the strip above the hours: tasks, then all-day events.
     pub fn lanes(&self) -> usize {
         self.lanes
     }
@@ -323,9 +375,25 @@ impl<'a> TimeGrid<'a> {
 
     fn bar_rect(&self, g: &Geo, b: &Bar) -> Rectangle {
         Rectangle::new(
-            Point::new(g.col_x(b.c0) + 2.0, DAY_HEAD + 3.0 + b.lane as f32 * LANE),
+            Point::new(g.col_x(b.c0) + 2.0, self.strip_y(self.task_lanes + b.lane)),
             Size::new(((b.c1 - b.c0 + 1) as f32 * g.col_w - 5.0).max(1.0), 20.0),
         )
+    }
+
+    fn strip_y(&self, row: usize) -> f32 {
+        DAY_HEAD + 3.0 + row as f32 * LANE
+    }
+
+    fn task_rect(&self, g: &Geo, col: usize, row: usize) -> Rectangle {
+        Rectangle::new(
+            Point::new(g.col_x(col) + 2.0, self.strip_y(row)),
+            Size::new((g.col_w - 5.0).max(1.0), 20.0),
+        )
+    }
+
+    /// "+n more" under the tasks of a day that has too many.
+    fn more_rect(&self, g: &Geo, col: usize) -> Option<Rectangle> {
+        (self.more_tasks[col] > 0).then(|| self.task_rect(g, col, TASK_ROWS - 1))
     }
 
     /// Where an occurrence is drawn, relative to the canvas.
@@ -525,12 +593,23 @@ impl<'a> TimeGrid<'a> {
         paint::text_aligned(
             f,
             "all day",
-            Point::new(GUTTER - 8.0, DAY_HEAD + 5.0),
+            Point::new(GUTTER - 8.0, self.strip_y(self.task_lanes) + 2.0),
             ts::CAPTION,
             c(p.text_muted),
             Alignment::Right,
             Vertical::Top,
         );
+        if self.task_lanes > 0 {
+            paint::text_aligned(
+                f,
+                "tasks",
+                Point::new(GUTTER - 8.0, self.strip_y(0) + 2.0),
+                ts::CAPTION,
+                c(p.text_muted),
+                Alignment::Right,
+                Vertical::Top,
+            );
+        }
         for (i, d) in self.days.iter().enumerate() {
             if wd(*d) >= 5 {
                 f.fill_rectangle(
@@ -545,6 +624,29 @@ impl<'a> TimeGrid<'a> {
                 c(p.line)
             };
             paint::vline(f, g.col_x(i), strip.y, strip.y + strip.height, color);
+        }
+        for t in &self.task_rows {
+            let task = &self.tasks[t.idx];
+            let time = if task.all_day {
+                String::new()
+            } else {
+                fmt_time(task.start, self.h24)
+            };
+            paint::task_row(f, p, self.task_rect(&g, t.col, t.row), task, &time);
+        }
+        for (col, n) in self.more_tasks.iter().enumerate() {
+            let Some(r) = self.more_rect(&g, col) else {
+                continue;
+            };
+            let label = format!("+{n} more");
+            let label = paint::fit(&label, ts::LABEL, r.width - 8.0, false);
+            paint::text(
+                f,
+                label,
+                Point::new(r.x + 4.0, r.y + 2.0),
+                ts::LABEL,
+                c(p.text),
+            );
         }
         for b in &self.bars {
             let inst = &self.instances[b.idx];
@@ -750,6 +852,25 @@ impl<'a> TimeGrid<'a> {
                         }
                     });
                 }
+                Some(Target::Tick(id) | Target::Task(id)) => {
+                    for t in self
+                        .task_rows
+                        .iter()
+                        .filter(|t| self.tasks[t.idx].id == *id)
+                    {
+                        paint::rrect(
+                            f,
+                            self.task_rect(&g, t.col, t.row),
+                            radius::SM,
+                            crate::style::with_alpha(p.text, 0.08),
+                        );
+                    }
+                }
+                Some(Target::MoreTasks(col)) => {
+                    if let Some(r) = self.more_rect(&g, *col) {
+                        paint::rrect(f, r, radius::SM, crate::style::with_alpha(p.text, 0.08));
+                    }
+                }
                 Some(Target::Chip(id)) => {
                     for b in self.bars.iter().filter(|b| self.instances[b.idx].id == *id) {
                         let r = self.bar_rect(&g, b);
@@ -816,7 +937,7 @@ impl<'a> TimeGrid<'a> {
             let c0 = day_diff(self.days[0], start.date()).clamp(0, g.n as i64 - 1) as usize;
             let span = day_diff(start.date(), end.date()).clamp(1, g.n as i64) as usize;
             let r = Rectangle::new(
-                Point::new(g.col_x(c0) + 2.0, DAY_HEAD + 3.0),
+                Point::new(g.col_x(c0) + 2.0, self.strip_y(self.task_lanes)),
                 Size::new(
                     (span as f32 * g.col_w - 5.0).min(g.w - g.col_x(c0) - 3.0),
                     20.0,
@@ -904,12 +1025,27 @@ impl<'a> TimeGrid<'a> {
             if pt.x < GUTTER {
                 return Target::Nothing;
             }
+            for t in &self.task_rows {
+                let r = self.task_rect(g, t.col, t.row);
+                if r.contains(pt) {
+                    let id = self.tasks[t.idx].id.clone();
+                    return if pt.x < r.x + paint::TICK_W {
+                        Target::Tick(id)
+                    } else {
+                        Target::Task(id)
+                    };
+                }
+            }
+            let col = g.col_at(pt.x);
+            if self.more_rect(g, col).is_some_and(|r| r.contains(pt)) {
+                return Target::MoreTasks(col);
+            }
             for b in self.bars.iter().rev() {
                 if self.bar_rect(g, b).contains(pt) {
                     return Target::Chip(self.instances[b.idx].id.clone());
                 }
             }
-            return Target::Strip(g.col_at(pt.x));
+            return Target::Strip(col);
         }
         if pt.x >= g.w - 9.0 && g.content_h() > g.h - g.head {
             return Target::Scrollbar;
@@ -1056,6 +1192,10 @@ pub enum Target {
     Header(usize),
     Strip(usize),
     Chip(InstanceId),
+    /// A task's box, and the rest of its row.
+    Tick(InstanceId),
+    Task(InstanceId),
+    MoreTasks(usize),
     Empty(usize),
     Event(InstanceId),
     Handle(InstanceId, Edge),
@@ -1362,6 +1502,13 @@ impl Program<GridMsg> for Top<'_> {
                         }
                     }
                     (Target::Empty(_) | Target::Strip(_), false) => GridMsg::Select(None, None),
+                    (Target::Tick(id), _) => {
+                        let task = self.tasks.iter().find(|t| t.id == *id)?;
+                        let done = task.task.as_ref().is_some_and(|t| t.is_done());
+                        GridMsg::TaskDone(id.clone(), !done)
+                    }
+                    (Target::Task(id), _) => GridMsg::OpenTask(id.clone()),
+                    (Target::MoreTasks(_), _) => GridMsg::MoreTasks,
                     (Target::Header(col), _) => GridMsg::DayClick(self.days[*col]),
                     _ => return Some(canvas::Action::request_redraw()),
                 };
@@ -1406,9 +1553,14 @@ impl Program<GridMsg> for Top<'_> {
         }
         match &state.hover {
             Some(Target::Handle(..)) => mouse::Interaction::ResizingVertically,
-            Some(Target::Event(_) | Target::Chip(_) | Target::Header(_)) => {
-                mouse::Interaction::Pointer
-            }
+            Some(
+                Target::Event(_)
+                | Target::Chip(_)
+                | Target::Header(_)
+                | Target::Tick(_)
+                | Target::Task(_)
+                | Target::MoreTasks(_),
+            ) => mouse::Interaction::Pointer,
             _ => mouse::Interaction::default(),
         }
     }
@@ -1450,9 +1602,19 @@ mod tests {
     }
 
     fn grid<'a>(days: &'a [NaiveDate], instances: &'a [Instance], hour_h: f32) -> TimeGrid<'a> {
+        grid_with(days, instances, &[], hour_h)
+    }
+
+    fn grid_with<'a>(
+        days: &'a [NaiveDate],
+        instances: &'a [Instance],
+        tasks: &'a [Instance],
+        hour_h: f32,
+    ) -> TimeGrid<'a> {
         TimeGrid::new(
             days,
             instances,
+            tasks,
             hour_h,
             0.0,
             NaiveDateTime::new(days[0], NaiveTime::MIN),
@@ -1463,6 +1625,66 @@ mod tests {
             ThemeId::Dark.palette(),
             0,
         )
+    }
+
+    fn task(id: &str, day: NaiveDate, done: bool) -> Instance {
+        Instance {
+            all_day: true,
+            task: Some(crate::store::Task {
+                due: Some(start_of_day(day)),
+                status: if done {
+                    icedcal_core::TodoStatus::Completed
+                } else {
+                    icedcal_core::TodoStatus::NeedsAction
+                },
+                completed: None,
+                priority: None,
+            }),
+            ..event(id, day, (0, 0), (0, 0))
+        }
+    }
+
+    #[test]
+    fn tasks_sit_above_all_day_events() {
+        let day = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        let days = [day, add_days(day, 1)];
+        let mut holiday = event("holiday", day, (0, 0), (0, 0));
+        holiday.all_day = true;
+        holiday.end = start_of_day(add_days(day, 2));
+        let events = [holiday];
+        let tasks = [task("a", days[1], false), task("b", days[1], true)];
+        let grid = grid_with(&days, &events, &tasks, size::HOUR_H_DEFAULT);
+        assert_eq!(grid.lanes(), 3);
+        let g = grid.geo(Size::new(800.0, 800.0));
+        let (a, b) = (grid.task_rect(&g, 1, 0), grid.task_rect(&g, 1, 1));
+        assert!(b.y + b.height <= rect(&grid, &events[0]).y);
+
+        let at = |r: Rectangle, dx: f32| Point::new(r.x + dx, r.y + 10.0);
+        assert_eq!(grid.hit(&g, at(a, 8.0)), Target::Tick(tasks[0].id.clone()));
+        assert_eq!(grid.hit(&g, at(b, 60.0)), Target::Task(tasks[1].id.clone()));
+        assert_eq!(
+            grid.hit(&g, at(grid.task_rect(&g, 0, 0), 8.0)),
+            Target::Strip(0)
+        );
+    }
+
+    #[test]
+    fn too_many_tasks_collapse_finished_ones_first() {
+        let day = NaiveDate::from_ymd_opt(2026, 1, 5).unwrap();
+        let days = [day];
+        // Titles sort the finished ones to the front.
+        let tasks: Vec<Instance> = (0..9).map(|i| task(&format!("t{i}"), day, i < 5)).collect();
+        let grid = grid_with(&days, &[], &tasks, size::HOUR_H_DEFAULT);
+        assert_eq!(grid.lanes(), TASK_ROWS + 1);
+        assert_eq!(grid.more_tasks, [4]);
+        let shown: Vec<usize> = grid.task_rows.iter().map(|t| t.idx).collect();
+        assert_eq!(shown, [0, 5, 6, 7, 8]);
+        let g = grid.geo(Size::new(800.0, 800.0));
+        let r = grid.more_rect(&g, 0).unwrap();
+        assert_eq!(
+            grid.hit(&g, Point::new(r.x + 8.0, r.y + 8.0)),
+            Target::MoreTasks(0)
+        );
     }
 
     #[test]

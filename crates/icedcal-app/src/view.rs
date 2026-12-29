@@ -388,6 +388,7 @@ impl App {
                 let tg = Rc::new(TimeGrid::new(
                     &self.visible_days,
                     &self.instances,
+                    &self.tasks,
                     self.hour_h,
                     self.scroll,
                     self.now,
@@ -410,6 +411,7 @@ impl App {
                 let mg = MonthGrid {
                     month: self.month,
                     instances: &self.instances,
+                    tasks: &self.tasks,
                     now: self.now,
                     h24: self.h24,
                     week_start: self.week_start,

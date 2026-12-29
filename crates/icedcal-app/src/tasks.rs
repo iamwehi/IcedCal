@@ -1,8 +1,11 @@
 //! The task list beside the grid: tasks of the visible calendars, grouped by when they
 //! are due, with a box to tick each off and a field to add one.
 
-use chrono::{Datelike, NaiveDateTime};
-use iced::widget::{Column, button, column, container, row, scrollable, space, text_input};
+use chrono::{Datelike, NaiveDate, NaiveDateTime};
+use iced::widget::text::LineHeight;
+use iced::widget::{
+    Column, button, column, container, rich_text, row, scrollable, space, span, text_input,
+};
 use iced::{Alignment, Background, Border, Element, Length, Padding};
 
 use crate::app::{App, Message};
@@ -61,22 +64,36 @@ pub fn group_of(t: &Instance, now: NaiveDateTime) -> Group {
     }
 }
 
+/// What tasks sort by: due time (a due date before the times on that day), then
+/// priority, then title.
+fn rank(t: &Instance) -> impl Ord + use<> {
+    let task = t.task.as_ref();
+    (
+        task.and_then(|k| k.due)
+            .map(|d| (d.date(), !t.all_day, d.time())),
+        task.and_then(|k| k.priority)
+            .filter(|p| *p > 0)
+            .unwrap_or(10),
+        t.title.to_lowercase(),
+    )
+}
+
+/// Indices of the tasks the grids show on `day`: those due then, or starting then if
+/// they have no due date. Ticked-off ones keep their place, so that ticking a task
+/// does not move the others under the pointer.
+pub fn on_day(tasks: &[Instance], day: NaiveDate) -> Vec<usize> {
+    let mut out: Vec<usize> = (0..tasks.len())
+        .filter(|&i| tasks[i].start.date() == day)
+        .collect();
+    out.sort_by_cached_key(|&i| rank(&tasks[i]));
+    out
+}
+
 /// The tasks in their groups, in the order the list shows them: by due time (a due
 /// date before the times on that day), then priority, then title. Ticked-off ones
 /// come last, latest first.
 pub fn grouped(tasks: &[Instance], now: NaiveDateTime) -> Vec<(Group, Vec<&Instance>)> {
     let mut all: Vec<(Group, &Instance)> = tasks.iter().map(|t| (group_of(t, now), t)).collect();
-    let rank = |t: &Instance| {
-        let task = t.task.as_ref();
-        (
-            task.and_then(|k| k.due)
-                .map(|d| (d.date(), !t.all_day, d.time())),
-            task.and_then(|k| k.priority)
-                .filter(|p| *p > 0)
-                .unwrap_or(10),
-            t.title.to_lowercase(),
-        )
-    };
     all.sort_by(|(ga, a), (gb, b)| {
         ga.cmp(gb).then_with(|| {
             if *ga == Group::Done {
@@ -299,7 +316,10 @@ impl App {
             t.title.clone()
         };
         let mut name = row![
-            styled(title, ts::BODY)
+            rich_text![span::<(), _>(title).strikethrough(done)]
+                .size(ts::BODY.size)
+                .line_height(LineHeight::Absolute(ts::BODY.line_height.into()))
+                .font(style::font_of(ts::BODY))
                 .color(c(if done { p.text_muted } else { p.text }))
                 .width(Length::Fill)
         ]
@@ -395,6 +415,31 @@ mod tests {
                 priority,
             }),
         }
+    }
+
+    #[test]
+    fn tasks_of_a_day_keep_their_place_when_done() {
+        use TodoStatus::*;
+        let tasks = vec![
+            task(
+                "evening",
+                Some("2026-12-13 18:00"),
+                false,
+                NeedsAction,
+                None,
+            ),
+            task("low", Some("2026-12-13 00:00"), true, NeedsAction, Some(9)),
+            task("high", Some("2026-12-13 00:00"), true, Completed, Some(1)),
+            task(
+                "other day",
+                Some("2026-12-14 00:00"),
+                true,
+                NeedsAction,
+                None,
+            ),
+            task("someday", None, true, NeedsAction, None),
+        ];
+        assert_eq!(on_day(&tasks, dt("2026-12-13 00:00").date()), [2, 1, 0]);
     }
 
     #[test]

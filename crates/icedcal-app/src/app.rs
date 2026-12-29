@@ -405,6 +405,7 @@ impl App {
         self.lanes = TimeGrid::new(
             days,
             &self.instances,
+            &self.tasks,
             self.hour_h,
             0.0,
             self.now,
@@ -609,6 +610,7 @@ impl App {
         let tg = TimeGrid::new(
             &days,
             &self.instances,
+            &self.tasks,
             self.hour_h,
             self.scroll,
             self.now,
@@ -1541,6 +1543,14 @@ impl App {
                 self.set_days(self.n as i64 + dir as i64, Some((day, frac)))
             }
             GridMsg::DayClick(d) => self.open_day(d),
+            GridMsg::TaskDone(id, done) => return self.handle(Message::TaskDone(id, done)),
+            GridMsg::OpenTask(id) => return self.open_task(&id),
+            GridMsg::MoreTasks => {
+                self.show_done = true;
+                if !self.tasks_open {
+                    return self.handle(Message::ToggleTasks);
+                }
+            }
         }
         Task::none()
     }
