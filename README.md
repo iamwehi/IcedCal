@@ -304,7 +304,7 @@ the move to another date-time crate.
 
 Pushing a tag `vX.Y.Z` that matches the version in `Cargo.toml`, on a commit CI has
 passed, runs `.github/workflows/release.yml`. It drafts a GitHub release to check and
-publish, with these for x86_64 and aarch64 Linux and Apple silicon Macs:
+publish, with these for x86_64 and aarch64 Linux:
 
 | File | Made by | For |
 | --- | --- | --- |
@@ -312,7 +312,6 @@ publish, with these for x86_64 and aarch64 Linux and Apple silicon Macs:
 | `icedcal-vX.Y.Z-<target>.rpm` | cargo-generate-rpm | Fedora, openSUSE |
 | `icedcal-vX.Y.Z-<target>.PKGBUILD` + `.pkg.tar.gz` | cargo-packager | Arch: `makepkg -si` next to both |
 | `icedcal-vX.Y.Z-<target>.flatpak` | `packaging/flatpak/build.sh` | any Linux: `flatpak install --user FILE` |
-| `icedcal-vX.Y.Z-aarch64-apple-darwin.dmg` | cargo-packager | macOS 11 or later (not notarized: allow it in System Settings, Privacy & Security, on first launch) |
 
 Every file is listed in `SHA256SUMS` and signed with cosign; `release.yml` shows how to
 verify. On NixOS, `flake.nix` builds from source (`nix run github:iamwehi/IcedCal`, or
@@ -322,7 +321,7 @@ IDs, which Nix cannot read, so `nix build .` fails.
 
 The cargo-packager and cargo-generate-rpm settings are in `crates/icedcal-app/Cargo.toml`;
 icons, the desktop entry, the Flatpak manifest and the Nix package are in `packaging/`.
-To make the macOS app locally:
+Releases do not include a macOS app; to make one locally:
 
 ```sh
 cargo install cargo-packager --locked

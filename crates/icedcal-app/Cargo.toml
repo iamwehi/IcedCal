@@ -29,9 +29,9 @@ uuid = { version = "1.29.3", features = ["v4"] }
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
 
 # Release packages; see .github/workflows/release.yml. Paths are relative to this
-# directory. cargo-packager makes the .deb, the Arch package and the macOS app and
-# DMG; cargo-generate-rpm the .rpm. Flatpak (packaging/flatpak/build.sh) and Nix
-# (flake.nix) are not cargo-packager formats.
+# directory. cargo-packager makes the .deb and the Arch package, and the macOS app
+# and DMG when run locally (not released); cargo-generate-rpm the .rpm. Flatpak
+# (packaging/flatpak/build.sh) and Nix (flake.nix) are not cargo-packager formats.
 #
 # winit and wgpu load the windowing and GPU libraries at run time (dlopen), so the
 # binary does not link them: the keyboard libraries are needed everywhere, the rest

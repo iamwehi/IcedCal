@@ -5,7 +5,6 @@ name: Release
 #
 #   Linux (x86_64, aarch64)  .deb and Arch package (cargo-packager), .rpm
 #                            (cargo-generate-rpm), Flatpak (packaging/flatpak)
-#   macOS (Apple silicon)    IcedCal.app in a .dmg (cargo-packager)
 #   NixOS                    flake.nix, built here to check it still builds
 #
 # Every file is listed in SHA256SUMS and signed with cosign (keyless, through
@@ -93,13 +92,8 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            packager-formats: deb,pacman
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-            packager-formats: deb,pacman
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            packager-formats: dmg
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -121,7 +115,7 @@ jobs:
         if: steps.cache-tools.outputs.cache-hit != 'true'
         run: cargo install cargo-packager --version "$CARGO_PACKAGER_VERSION" --locked
       - name: Install cargo-generate-rpm
-        if: steps.cache-tools.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        if: steps.cache-tools.outputs.cache-hit != 'true'
         run: cargo install cargo-generate-rpm --version "$CARGO_GENERATE_RPM_VERSION" --locked
 
       - name: Build
@@ -135,18 +129,16 @@ jobs:
           # cargo-packager changes into it, so the output directory is absolute.
           cargo packager --release -p icedcal-app \
             --target ${{ matrix.target }} \
-            --formats ${{ matrix.packager-formats }} \
+            --formats deb,pacman \
             --out-dir "$PWD/dist/installers"
 
       - name: Package (rpm)
-        if: runner.os == 'Linux'
         run: |
           cargo generate-rpm -p crates/icedcal-app \
             --target ${{ matrix.target }} \
             --output dist/installers/
 
       - name: Package (Flatpak)
-        if: runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
@@ -173,7 +165,7 @@ jobs:
             case "$base" in
               # cargo-packager's pacman format is a filesystem tarball plus a
               # PKGBUILD naming it (makepkg -si next to both installs it). Both
-              # Linux legs write a PKGBUILD, so it gets the target in its name,
+              # targets write a PKGBUILD, so it gets the target in its name,
               # and its source= follows the tarball's new name. cargo-packager
               # derives pkgname from the product name ("iced-cal"); the tarball is
               # named after the binary (icedcal_0.1.0_x86_64.tar.gz).
@@ -187,7 +179,6 @@ jobs:
                 }
                 rm "$f"
                 ;;
-              *.dmg)     mv "$f" "dist/out/$stem.dmg" ;;
               *.deb)     mv "$f" "dist/out/$stem.deb" ;;
               *.rpm)     mv "$f" "dist/out/$stem.rpm" ;;
               *.flatpak) mv "$f" "dist/out/$stem.flatpak" ;;

@@ -2,11 +2,10 @@
 # Run with `cargo deny check`.
 
 [graph]
-# Check every platform IcedCal ships for, not just the host.
+# Check every platform IcedCal is released for, not just the host.
 targets = [
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
-    "aarch64-apple-darwin",
 ]
 all-features = true
 
