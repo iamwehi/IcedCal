@@ -601,7 +601,7 @@ pub mod size {
     pub const HOUR_H_DEFAULT: f32 = 48.0;
     /// Vertical zoom ceiling: five minutes is 16px.
     pub const HOUR_H_MAX: f32 = 192.0;
-    /// No event is drawn shorter than this, so every event keeps one line of text however far the hours are zoomed out.
+    /// Short event blocks grow toward this height when their column has room below.
     pub const EVENT_MIN_H: f32 = 16.0;
 }
 
