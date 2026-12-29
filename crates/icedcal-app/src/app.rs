@@ -1585,7 +1585,9 @@ impl App {
             match key {
                 Key::Named(Named::ArrowDown) => ask.choice = opts[(pos + 1).min(opts.len() - 1)],
                 Key::Named(Named::ArrowUp) => ask.choice = opts[pos.saturating_sub(1)],
-                Key::Named(Named::Enter) => self.choose_scope(),
+                // A captured Enter is the one that saved the editor from a text field and
+                // so opened this dialog; it must not answer it as well.
+                Key::Named(Named::Enter) if !captured => self.choose_scope(),
                 _ => {}
             }
             return Task::none();
@@ -1729,4 +1731,59 @@ fn strip_recurrence(item: &mut icedcal_core::Item) {
 /// "Event" or "Task", for what a change says it did.
 fn noun(inst: &Instance) -> &'static str {
     if inst.task.is_some() { "Task" } else { "Event" }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::seed;
+
+    /// Enter in the title saves the editor, and iced then reports the same key press as
+    /// a captured one: it must not answer the question that saving has just asked.
+    #[test]
+    fn enter_in_the_title_leaves_the_scope_question_open() {
+        let tz = chrono_tz::UTC;
+        let today = Utc::now().date_naive();
+        let store = Store::in_memory(seed::calendars(), seed::entries(today, tz));
+        let (mut app, _) = App::new(
+            store,
+            None,
+            Settings::default(),
+            tz,
+            ConfigFile::in_memory(None),
+        );
+        let enter = |captured| Message::Key {
+            key: Key::Named(Named::Enter),
+            modifiers: keyboard::Modifiers::default(),
+            captured,
+        };
+        let inst = app
+            .instances
+            .iter()
+            .find(|i| i.recurring && i.task.is_none())
+            .cloned()
+            .expect("a repeating event in the demo");
+        let titles = |app: &App| -> Vec<String> {
+            app.instances
+                .iter()
+                .filter(|i| i.id.entry == inst.id.entry)
+                .map(|i| i.title.clone())
+                .collect()
+        };
+        let before = titles(&app);
+        assert!(before.len() > 1);
+
+        let _ = app.update(Message::Grid(GridMsg::Select(Some(inst.id.clone()), None)));
+        let _ = app.update(Message::EditSelected);
+        let _ = app.update(Message::Editor(EditorMsg::Title("Renamed".into())));
+        let _ = app.update(Message::Editor(EditorMsg::Save));
+        let _ = app.update(enter(true));
+        assert!(app.scope.is_some(), "the question is still open");
+        assert_eq!(titles(&app), before);
+
+        let _ = app.update(Message::ScopeChoice(EditScope::AllOccurrences));
+        let _ = app.update(enter(false));
+        assert!(app.scope.is_none());
+        assert!(titles(&app).iter().all(|t| t == "Renamed"));
+    }
 }

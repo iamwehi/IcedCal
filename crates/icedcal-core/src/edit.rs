@@ -339,17 +339,22 @@ impl CalendarObject {
                 drop.insert(i);
                 continue;
             }
+            // The occurrence being edited takes the change even where it was customised.
+            let edited =
+                old_master.in_anchor_form(&old_rid).recurrence_key() == rid.recurrence_key();
             let mut changed = false;
             for (name, props) in &content {
                 let mine: Vec<&Property> = item.component().properties_named(name).collect();
                 let masters: Vec<&Property> =
                     old_master.component().properties_named(name).collect();
-                if mine == masters {
+                if edited || mine == masters {
                     replace_props(item, name, props.clone());
                     changed = true;
                 }
             }
-            if comps_changed && item.component().components == old_master.component().components {
+            if comps_changed
+                && (edited || item.component().components == old_master.component().components)
+            {
                 item.component_mut().components = m.component().components.clone();
                 changed = true;
             }
@@ -787,6 +792,29 @@ mod tests {
                 "01-13 11:00 Tuesday sync",
                 "01-20 11:00 Tuesday sync",
                 "02-03 11:00 Tuesday sync"
+            ]
+        );
+    }
+
+    #[test]
+    fn all_occurrences_renames_the_customised_one_it_was_edited_from() {
+        let rid = berlin("2026-01-19 09:00");
+        let rename = |obj: CalendarObject, scope, title: &str| {
+            obj.edit(Some(&rid), scope, Tz::UTC, |it| it.set_summary(Some(title)))
+                .unwrap()
+                .updated
+                .unwrap()
+        };
+        let obj = rename(weekly(), EditScope::ThisOccurrence, "Special");
+        let out = rename(obj, EditScope::AllOccurrences, "Renamed");
+        assert_eq!(
+            starts(&out),
+            [
+                "01-05 09:00 Renamed",
+                "01-12 09:00 Renamed",
+                "01-19 09:00 Renamed",
+                "01-26 09:00 Renamed",
+                "02-02 09:00 Renamed"
             ]
         );
     }
